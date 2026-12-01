@@ -66,18 +66,18 @@
         .sort((a, b) => a.reliability.rank - b.reliability.rank)
         .slice(0, 3);
     if (topPerformers.length > 0) { %>
-<div class="cibil-leaderboard-bar">
-    <div class="cibil-lb-title">
+<div class="rel-leaderboard-bar">
+    <div class="rel-lb-title">
         <i class="fa-solid fa-trophy" style="color:#f59e0b;"></i>
         <span>Reliability Leaderboard</span>
         <small>(Admin Only)</small>
     </div>
-    <div class="cibil-lb-items">
+    <div class="rel-lb-items">
         <% topPerformers.forEach((tp, idx) => { %>
-            <button type="button" class="cibil-lb-chip" onclick="openReliabilityModal(<%= JSON.stringify(tp.reliability) %>, '<%= tp.name.replace(/'/g, "\\'") %>')" title="View <%= tp.name %>'s Reliability Report">
-                <span class="cibil-lb-rank rank-<%= idx + 1 %>"><%= idx === 0 ? '👑 #1' : '#' + (idx + 1) %></span>
-                <span class="cibil-lb-name"><%= tp.name %></span>
-                <span class="cibil-lb-score" style="--tier-color:<%= tp.reliability.tierColor %>;"><%= tp.reliability.score %></span>
+            <button type="button" class="rel-lb-chip" onclick="openReliabilityModal(<%= JSON.stringify(tp.reliability) %>, '<%= tp.name.replace(/'/g, "\\'") %>')" title="View <%= tp.name %>'s TVA Reliability Score Report">
+                <span class="rel-lb-rank rank-<%= idx + 1 %>"><%= idx === 0 ? '👑 #1' : '#' + (idx + 1) %></span>
+                <span class="rel-lb-name"><%= tp.name %></span>
+                <span class="rel-lb-score" style="--tier-color:<%= tp.reliability.tierColor %>;"><%= tp.reliability.score %></span>
             </button>
         <% }) %>
     </div>
@@ -106,13 +106,13 @@
                         <% } %>
                         <span class="status-chip <%= e.active ? 'active' : 'inactive' %>" style="font-size:10px; padding:1px 6px; flex-shrink:0; white-space:nowrap;"><%= e.active ? 'Active' : 'Inactive' %></span>
                         <% if (currentUserRole === 'admin' && e.reliability) { %>
-                            <button type="button" class="cibil-badge-btn" onclick="openReliabilityModal(<%= JSON.stringify(e.reliability) %>, '<%= e.name.replace(/'/g, "\\'") %>')" title="Click to view Corporate CIBIL Reliability Score breakdown" style="--tier-color:<%= e.reliability.tierColor %>; cursor:pointer; display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:700; background:<%= e.reliability.tierBg %>; color:<%= e.reliability.tierColor %>; border:1px solid <%= e.reliability.tierColor %>44; flex-shrink:0; transition:all 0.15s ease;">
+                            <button type="button" class="rel-badge-btn" onclick="openReliabilityModal(<%= JSON.stringify(e.reliability) %>, '<%= e.name.replace(/'/g, "\\'") %>')" title="Click to view TVA Reliability Score breakdown" style="--tier-color:<%= e.reliability.tierColor %>; cursor:pointer; display:inline-flex; align-items:center; gap:5px; padding:2px 8px; border-radius:12px; font-size:11px; font-weight:700; background:<%= e.reliability.tierBg %>; color:<%= e.reliability.tierColor %>; border:1px solid <%= e.reliability.tierColor %>44; flex-shrink:0; transition:all 0.15s ease;">
                                 <i class="fa-solid fa-shield-halved" style="font-size:11px;"></i>
                                 <span><%= e.reliability.score %></span>
                                 <span style="font-size:10px; font-weight:600; opacity:0.85;">• <%= e.reliability.tier %></span>
                             </button>
                             <% if (e.reliability.isTopPerformer) { %>
-                                <span class="cibil-top-badge" title="Top Reliable Performer (#1)">
+                                <span class="rel-top-badge" title="Top Reliable Performer (#1)">
                                     <i class="fa-solid fa-crown"></i> Top Reliable
                                 </span>
                             <% } %>
@@ -352,7 +352,7 @@ document.addEventListener('DOMContentLoaded', function() {
 
 <% if (currentUserRole === 'admin') { %>
 <style>
-    .cibil-leaderboard-bar {
+    .rel-leaderboard-bar {
         display: flex;
         align-items: center;
         justify-content: space-between;
@@ -365,7 +365,7 @@ document.addEventListener('DOMContentLoaded', function() {
         border: 1px solid #fde68a;
         box-shadow: 0 2px 6px rgba(245, 158, 11, 0.08);
     }
-    .cibil-lb-title {
+    .rel-lb-title {
         display: flex;
         align-items: center;
         gap: 8px;
@@ -373,18 +373,18 @@ document.addEventListener('DOMContentLoaded', function() {
         font-weight: 700;
         color: #92400e;
     }
-    .cibil-lb-title small {
+    .rel-lb-title small {
         font-weight: 600;
         opacity: 0.75;
         font-size: 11px;
     }
-    .cibil-lb-items {
+    .rel-lb-items {
         display: flex;
         align-items: center;
         gap: 8px;
         flex-wrap: wrap;
     }
-    .cibil-lb-chip {
+    .rel-lb-chip {
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -398,23 +398,23 @@ document.addEventListener('DOMContentLoaded', function() {
         color: #0f172a;
         transition: transform 0.15s ease, box-shadow 0.15s ease;
     }
-    .cibil-lb-chip:hover {
+    .rel-lb-chip:hover {
         transform: translateY(-1px);
         box-shadow: 0 3px 8px rgba(0,0,0,0.08);
     }
-    .cibil-lb-rank {
+    .rel-lb-rank {
         font-weight: 800;
         font-size: 11px;
         color: #b45309;
     }
-    .cibil-lb-rank.rank-1 {
+    .rel-lb-rank.rank-1 {
         color: #d97706;
     }
-    .cibil-lb-score {
+    .rel-lb-score {
         font-weight: 800;
         font-size: 12px;
     }
-    .cibil-top-badge {
+    .rel-top-badge {
         display: inline-flex;
         align-items: center;
         gap: 4px;
@@ -428,7 +428,7 @@ document.addEventListener('DOMContentLoaded', function() {
         flex-shrink: 0;
         white-space: nowrap;
     }
-    .cibil-badge-btn:hover {
+    .rel-badge-btn:hover {
         transform: scale(1.04);
     }
 
@@ -536,15 +536,15 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     /* Protect colored badges/scores from global theme span color overrides */
-    .cibil-badge-btn,
-    .cibil-badge-btn span,
-    html.dark-theme .cibil-badge-btn span,
-    html.gray-glass-theme .cibil-badge-btn span {
+    .rel-badge-btn,
+    .rel-badge-btn span,
+    html.dark-theme .rel-badge-btn span,
+    html.gray-glass-theme .rel-badge-btn span {
         color: var(--tier-color) !important;
     }
-    .cibil-lb-chip .cibil-lb-score,
-    html.dark-theme .cibil-lb-chip .cibil-lb-score,
-    html.gray-glass-theme .cibil-lb-chip .cibil-lb-score {
+    .rel-lb-chip .rel-lb-score,
+    html.dark-theme .rel-lb-chip .rel-lb-score,
+    html.gray-glass-theme .rel-lb-chip .rel-lb-score {
         color: var(--tier-color) !important;
     }
     #reliability-modal #rm-score-val,
@@ -557,20 +557,20 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     /* Dark Theme Overrides */
-    html.dark-theme .cibil-leaderboard-bar {
+    html.dark-theme .rel-leaderboard-bar {
         background: linear-gradient(135deg, rgba(245, 158, 11, 0.14) 0%, rgba(180, 83, 9, 0.18) 100%);
         border-color: rgba(245, 158, 11, 0.32);
     }
-    html.dark-theme .cibil-lb-title,
-    html.dark-theme .cibil-lb-title span { color: #fcd34d !important; }
-    html.dark-theme .cibil-lb-chip {
+    html.dark-theme .rel-lb-title,
+    html.dark-theme .rel-lb-title span { color: #fcd34d !important; }
+    html.dark-theme .rel-lb-chip {
         background: rgba(15, 23, 42, 0.85) !important;
         border-color: rgba(251, 191, 36, 0.35) !important;
         color: #f8fafc !important;
     }
-    html.dark-theme .cibil-lb-chip .cibil-lb-name { color: #f8fafc !important; }
-    html.dark-theme .cibil-lb-chip .cibil-lb-rank { color: #fbbf24 !important; }
-    html.dark-theme .cibil-top-badge {
+    html.dark-theme .rel-lb-chip .rel-lb-name { color: #f8fafc !important; }
+    html.dark-theme .rel-lb-chip .rel-lb-rank { color: #fbbf24 !important; }
+    html.dark-theme .rel-top-badge {
         background: rgba(245, 158, 11, 0.18);
         color: #fcd34d !important;
         border-color: rgba(251, 191, 36, 0.38);
@@ -617,27 +617,27 @@ document.addEventListener('DOMContentLoaded', function() {
     }
 
     /* Gray Glass Theme (Light Frosted Glass) Overrides */
-    html.gray-glass-theme .cibil-leaderboard-bar {
+    html.gray-glass-theme .rel-leaderboard-bar {
         background: rgba(255, 251, 235, 0.65) !important;
         backdrop-filter: blur(18px) saturate(1.2) !important;
         -webkit-backdrop-filter: blur(18px) saturate(1.2) !important;
         border: 1px solid rgba(245, 158, 11, 0.42) !important;
         box-shadow: 0 4px 16px rgba(15, 23, 42, 0.05) !important;
     }
-    html.gray-glass-theme .cibil-lb-title,
-    html.gray-glass-theme .cibil-lb-title span { color: #92400e !important; }
-    html.gray-glass-theme .cibil-lb-title small { color: #b45309 !important; }
-    html.gray-glass-theme .cibil-lb-chip {
+    html.gray-glass-theme .rel-lb-title,
+    html.gray-glass-theme .rel-lb-title span { color: #92400e !important; }
+    html.gray-glass-theme .rel-lb-title small { color: #b45309 !important; }
+    html.gray-glass-theme .rel-lb-chip {
         background: rgba(255, 255, 255, 0.82) !important;
         backdrop-filter: blur(12px) !important;
         border: 1px solid rgba(245, 158, 11, 0.45) !important;
         color: #0f172a !important;
         box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06) !important;
     }
-    html.gray-glass-theme .cibil-lb-chip .cibil-lb-name { color: #0f172a !important; }
-    html.gray-glass-theme .cibil-lb-chip .cibil-lb-rank { color: #b45309 !important; }
-    html.gray-glass-theme .cibil-lb-chip .cibil-lb-rank.rank-1 { color: #d97706 !important; }
-    html.gray-glass-theme .cibil-top-badge {
+    html.gray-glass-theme .rel-lb-chip .rel-lb-name { color: #0f172a !important; }
+    html.gray-glass-theme .rel-lb-chip .rel-lb-rank { color: #b45309 !important; }
+    html.gray-glass-theme .rel-lb-chip .rel-lb-rank.rank-1 { color: #d97706 !important; }
+    html.gray-glass-theme .rel-top-badge {
         background: rgba(254, 243, 199, 0.92) !important;
         color: #b45309 !important;
         border-color: #fcd34d !important;
@@ -697,7 +697,7 @@ document.addEventListener('DOMContentLoaded', function() {
                 </div>
                 <div>
                     <h3 class="rm-title" id="rm-user-name">Employee Name</h3>
-                    <small class="rm-sub">TVA Reliability Score (Corporate CIBIL Score)</small>
+                    <small class="rm-sub">TVA Reliability Score (0 – 1000 Scale)</small>
                 </div>
             </div>
             <button type="button" class="rm-close-btn" onclick="closeReliabilityModal()">
@@ -711,26 +711,26 @@ document.addEventListener('DOMContentLoaded', function() {
             <div class="rm-meter-box">
                 <div style="display:flex; align-items:baseline; justify-content:center; gap:8px;">
                     <span id="rm-score-val" style="font-size:46px; font-weight:800; line-height:1;">650</span>
-                    <span style="font-size:15px; font-weight:600; color:#94a3b8;">/ 900</span>
+                    <span style="font-size:15px; font-weight:600; color:#94a3b8;">/ 1000</span>
                 </div>
                 <div style="margin-top:8px; display:flex; align-items:center; justify-content:center; gap:8px; flex-wrap:wrap;">
                     <span id="rm-tier-badge" style="display:inline-block; padding:4px 14px; border-radius:20px; font-size:12px; font-weight:700;">
                         Moderate
                     </span>
-                    <span id="rm-rank-badge" class="cibil-top-badge" style="display:none; padding:4px 10px; font-size:11px;"></span>
+                    <span id="rm-rank-badge" class="rel-top-badge" style="display:none; padding:4px 10px; font-size:11px;"></span>
                 </div>
 
                 <!-- Range Meter Bar -->
                 <div style="margin-top:16px; position:relative;">
-                    <div style="height:10px; border-radius:6px; background:linear-gradient(to right, #ef4444 0%, #f97316 25%, #eab308 50%, #10b981 75%, #059669 100%); width:100%; position:relative;">
+                    <div style="height:10px; border-radius:6px; background:linear-gradient(to right, #ef4444 0%, #f97316 25%, #eab308 50%, #10b981 78%, #059669 100%); width:100%; position:relative;">
                         <div id="rm-meter-needle" class="rm-needle"></div>
                     </div>
                     <div style="display:flex; justify-content:space-between; margin-top:8px; font-size:10px; color:#94a3b8; font-weight:600;">
-                        <span>300 (Poor)</span>
-                        <span>520</span>
+                        <span>0 (Poor)</span>
+                        <span>500</span>
                         <span>650</span>
-                        <span>720</span>
-                        <span>900 (Exceptional)</span>
+                        <span>780</span>
+                        <span>1000 (Exceptional)</span>
                     </div>
                 </div>
             </div>
@@ -825,7 +825,7 @@ function openReliabilityModal(r, name) {
         }
     }
 
-    const pct = Math.max(0, Math.min(100, ((r.score - 300) / 600) * 100));
+    const pct = Math.max(0, Math.min(100, (r.score / 1000) * 100));
     document.getElementById('rm-meter-needle').style.left = `${pct}%`;
 
     // On-Time

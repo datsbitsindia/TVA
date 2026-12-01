@@ -54,6 +54,134 @@
             </div>
         </form>
     </section>
+
+    <% if (typeof myReliability !== 'undefined' && myReliability) { 
+        const r = myReliability;
+        const pct = Math.max(0, Math.min(100, (r.score / 1000) * 100));
+        const f = r.factors || { base: 650, onTimeDelta: 0, qualityBonus: 0, volumeBonus: 0, overduePenalty: 0, rejectionPenalty: 0 };
+        const cleanVerified = r.verifiedCleanTasks !== undefined ? r.verifiedCleanTasks : (r.verifiedTasks || 0);
+    %>
+    <section class="ui-panel profile-reliability-panel" style="grid-column: 1 / -1; padding:14px 16px; margin:0;">
+        <div class="ui-panel-head" style="margin-bottom:12px; padding-bottom:8px; border-bottom:1px solid #e2e8f0; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+            <h2 style="font-size:14.5px; font-weight:700; color:#0f172a; margin:0; display:flex; align-items:center; gap:7px;">
+                <i class="fa-solid fa-shield-halved" style="color:#3b68b7;"></i>
+                My TVA Reliability Score
+            </h2>
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+                <% if (r.isTopPerformer) { %>
+                    <span class="pr-top-pill" style="display:inline-flex; align-items:center; gap:4px; padding:3px 9px; border-radius:99px; font-size:11px; font-weight:700; background:#fef3c7; color:#b45309 !important; border:1px solid #fcd34d;">
+                        <i class="fa-solid fa-crown"></i> #1 Top Reliable Performer
+                    </span>
+                <% } %>
+                <span class="pr-tier-pill" style="display:inline-block; padding:3px 10px; border-radius:99px; font-size:11px; font-weight:700; background:<%= r.tierBg %>; color:<%= r.tierColor %> !important; border:1px solid <%= r.tierColor %>44;">
+                    <%= r.tier %>
+                </span>
+            </div>
+        </div>
+
+        <div class="pr-layout" style="display:grid; grid-template-columns: minmax(220px, 280px) 1fr; gap:14px; align-items:stretch;">
+            <!-- Left: Score Gauge Box -->
+            <div class="pr-score-box" style="background:#f8fafc; border:1px solid #e2e8f0; border-radius:14px; padding:16px; display:flex; flex-direction:column; justify-content:center; text-align:center;">
+                <div style="display:flex; align-items:baseline; justify-content:center; gap:6px;">
+                    <span class="pr-score-num" style="font-size:40px; font-weight:800; line-height:1; color:<%= r.tierColor %> !important;"><%= r.score %></span>
+                    <span style="font-size:14px; font-weight:600; color:#94a3b8;">/ 1000</span>
+                </div>
+                <small class="pr-scale-note" style="color:#64748b; font-size:11px; margin-top:4px;">Your live delivery &amp; quality score</small>
+
+                <div style="margin-top:14px; position:relative;">
+                    <div style="height:9px; border-radius:6px; background:linear-gradient(to right, #ef4444 0%, #f97316 25%, #eab308 50%, #10b981 78%, #059669 100%); width:100%; position:relative;">
+                        <div class="pr-needle" style="position:absolute; top:-5px; left:<%= pct %>%; transform:translateX(-50%); width:4px; height:19px; background:#0f172a; border-radius:2px; box-shadow:0 0 5px rgba(0,0,0,0.35);"></div>
+                    </div>
+                    <div style="display:flex; justify-content:space-between; margin-top:6px; font-size:10px; color:#94a3b8; font-weight:600;">
+                        <span>0</span>
+                        <span>500</span>
+                        <span>650</span>
+                        <span>780</span>
+                        <span>1000</span>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right: 4 Factor Breakdown + Formula -->
+            <div style="display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px;">
+                    <div class="pr-factor-card" style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:2px;">
+                            <span style="font-size:11px; font-weight:600; color:#64748b;"><i class="fa-regular fa-clock" style="color:#0284c7; margin-right:3px;"></i> On-Time</span>
+                            <span class="pr-impact-pill" style="font-size:10px; font-weight:700; padding:1px 6px; border-radius:6px; background:<%= f.onTimeDelta >= 0 ? '#dcfce7' : '#fee2e2' %>; color:<%= f.onTimeDelta >= 0 ? '#166534' : '#991b1b' %> !important;"><%= f.onTimeDelta >= 0 ? '+' : '' %><%= f.onTimeDelta %> pts</span>
+                        </div>
+                        <div class="pr-fval" style="font-size:16px; font-weight:700; color:#0f172a;"><%= r.onTimeRate %>%</div>
+                        <small style="color:#94a3b8; font-size:10px;"><%= r.onTimeTasks %> of <%= r.completedTasks %> on-time</small>
+                    </div>
+
+                    <div class="pr-factor-card" style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:2px;">
+                            <span style="font-size:11px; font-weight:600; color:#64748b;"><i class="fa-solid fa-circle-check" style="color:#16a34a; margin-right:3px;"></i> Verified</span>
+                            <span class="pr-impact-pill" style="font-size:10px; font-weight:700; padding:1px 6px; border-radius:6px; background:#dcfce7; color:#166534 !important;">+<%= f.qualityBonus %> pts</span>
+                        </div>
+                        <div class="pr-fval" style="font-size:16px; font-weight:700; color:#0f172a;"><%= r.verifiedTasks || 0 %> Tasks</div>
+                        <small style="color:#94a3b8; font-size:10px;"><%= cleanVerified %> verified clean</small>
+                    </div>
+
+                    <div class="pr-factor-card" style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:2px;">
+                            <span style="font-size:11px; font-weight:600; color:#64748b;"><i class="fa-solid fa-triangle-exclamation" style="color:#dc2626; margin-right:3px;"></i> Delays</span>
+                            <span class="pr-impact-pill" style="font-size:10px; font-weight:700; padding:1px 6px; border-radius:6px; background:#fee2e2; color:#991b1b !important;">-<%= f.overduePenalty + (f.rejectionPenalty || 0) %> pts</span>
+                        </div>
+                        <div class="pr-fval" style="font-size:16px; font-weight:700; color:#0f172a;"><%= (r.overdueTasks || 0) + (r.rejectionCount || 0) %> Issues</div>
+                        <small style="color:#94a3b8; font-size:10px;"><%= r.overdueTasks || 0 %> overdue, <%= r.rejectionCount || 0 %> rework</small>
+                    </div>
+
+                    <div class="pr-factor-card" style="background:#ffffff; border:1px solid #e2e8f0; border-radius:10px; padding:10px 12px;">
+                        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:2px;">
+                            <span style="font-size:11px; font-weight:600; color:#64748b;"><i class="fa-solid fa-layer-group" style="color:#6366f1; margin-right:3px;"></i> Volume</span>
+                            <span class="pr-impact-pill" style="font-size:10px; font-weight:700; padding:1px 6px; border-radius:6px; background:#e0e7ff; color:#3730a3 !important;">+<%= f.volumeBonus %> pts</span>
+                        </div>
+                        <div class="pr-fval" style="font-size:16px; font-weight:700; color:#0f172a;"><%= r.completedTasks %> Done</div>
+                        <small style="color:#94a3b8; font-size:10px;">Consistency bonus</small>
+                    </div>
+                </div>
+
+                <div class="pr-formula-box" style="background:#f1f5f9; border:1px solid #cbd5e1; border-radius:10px; padding:9px 12px; font-size:11px; color:#334155; font-family:monospace;">
+                    <b>Breakdown:</b>
+                    <%= r.score %> = Base (<%= f.base %>)
+                    <%= f.onTimeDelta >= 0 ? '+ OnTime (' + f.onTimeDelta + ')' : '- OnTime (' + Math.abs(f.onTimeDelta) + ')' %>
+                    + Quality (<%= f.qualityBonus %>) + Volume (<%= f.volumeBonus %>) - Overdue (<%= f.overduePenalty %>) - Rework (<%= f.rejectionPenalty || 0 %>)
+                </div>
+            </div>
+        </div>
+    </section>
+
+    <style>
+        @media (max-width: 720px) {
+            .pr-layout { grid-template-columns: 1fr !important; }
+        }
+        html.dark-theme .pr-score-box,
+        html.dark-theme .pr-factor-card {
+            background: rgba(255, 255, 255, 0.04) !important;
+            border-color: rgba(255, 255, 255, 0.1) !important;
+        }
+        html.dark-theme .pr-fval { color: #f8fafc !important; }
+        html.dark-theme .pr-needle { background: #ffffff !important; }
+        html.dark-theme .pr-formula-box {
+            background: rgba(255, 255, 255, 0.05) !important;
+            border-color: rgba(255, 255, 255, 0.1) !important;
+            color: #cbd5e1 !important;
+        }
+        html.gray-glass-theme .pr-score-box,
+        html.gray-glass-theme .pr-factor-card {
+            background: rgba(255, 255, 255, 0.55) !important;
+            border-color: rgba(255, 255, 255, 0.75) !important;
+        }
+        html.gray-glass-theme .pr-formula-box {
+            background: rgba(255, 255, 255, 0.5) !important;
+            border-color: rgba(203, 213, 225, 0.85) !important;
+        }
+        .pr-tier-pill, .pr-top-pill, .pr-score-num, .pr-impact-pill {
+            /* preserve semantic status colors over global theme span rules */
+        }
+    </style>
+    <% } %>
 </div>
 
 <%- include('partials/foot') %>

@@ -1,13 +1,13 @@
 const { db } = require('../database/init');
 
 /**
- * Calculates Corporate CIBIL / Reliability Score (300 to 900) based on task performance metrics:
+ * Calculates TVA Reliability Score (0 to 1000) based on task performance metrics:
  * 1. Base Score: 650 (Neutral baseline)
- * 2. On-Time Completion Rate: Impact from -120 to +130 pts
- * 3. Quality / Manager Verification ("Verified without rework"): Up to +60 pts bonus
- * 4. Overdue Task Drag: -22 pts per active overdue task (up to -160 pts)
- * 5. Manager Rejection / Rework Penalty: -15 pts per rejection/unverify (up to -100 pts)
- * 6. Delivery Volume: +2 pts per completed task (up to +45 pts)
+ * 2. On-Time Completion Rate: Impact from -150 to +150 pts
+ * 3. Quality / Manager Verification ("Verified without rework"): Up to +120 pts bonus
+ * 4. Overdue Task Drag: -25 pts per active overdue task (up to -220 pts)
+ * 5. Manager Rejection / Rework Penalty: -20 pts per rejection/unverify (up to -150 pts)
+ * 6. Delivery Volume: +3 pts per completed task (up to +80 pts)
  */
 function calculateReliabilityScore(stats) {
     const total = Number(stats.total_tasks || 0);
@@ -21,6 +21,7 @@ function calculateReliabilityScore(stats) {
     if (total === 0) {
         return {
             score: 650,
+            maxScore: 1000,
             tier: 'New Joiner',
             tierColor: '#64748b',
             tierBg: '#f1f5f9',
@@ -49,38 +50,38 @@ function calculateReliabilityScore(stats) {
 
     const base = 650;
 
-    // 1. On-time delivery impact (-120 to +130)
+    // 1. On-time delivery impact (-150 to +150)
     const onTimeRatio = completed > 0 ? (onTime / completed) : 0;
-    let onTimeDelta = Math.round((onTimeRatio - 0.6) * 220);
-    onTimeDelta = Math.max(-120, Math.min(130, onTimeDelta));
+    let onTimeDelta = Math.round((onTimeRatio - 0.6) * 350);
+    onTimeDelta = Math.max(-150, Math.min(150, onTimeDelta));
 
-    // 2. Manager Verified Quality Bonus (extra weight for verified without rework, up to +60)
+    // 2. Manager Verified Quality Bonus (up to +120; higher weight for clean first-pass verification)
     const verifiedRatio = completed > 0 ? (verifiedClean / completed) : 0;
     const reworkVerified = Math.max(0, verified - verifiedClean);
-    const qualityBonus = Math.min(60, Math.round(verifiedRatio * 40) + (verifiedClean * 8) + (reworkVerified * 4));
+    const qualityBonus = Math.min(120, Math.round(verifiedRatio * 75) + (verifiedClean * 10) + (reworkVerified * 5));
 
-    // 3. Overdue penalty (uncompleted tasks past due date, up to -160)
-    const overduePenalty = Math.min(160, overdue * 22);
+    // 3. Overdue penalty (uncompleted tasks past due date, up to -220)
+    const overduePenalty = Math.min(220, overdue * 25);
 
-    // 4. Manager rejection / rework penalty (-15 pts per rejection, up to -100)
-    const rejectionPenalty = Math.min(100, rejections * 15);
+    // 4. Manager rejection / rework penalty (-20 pts per rejection, up to -150)
+    const rejectionPenalty = Math.min(150, rejections * 20);
 
-    // 5. Volume consistency (+2 per completed task, up to +45)
-    const volumeBonus = Math.min(45, completed * 2);
+    // 5. Volume consistency (+3 per completed task, up to +80)
+    const volumeBonus = Math.min(80, completed * 3);
 
-    // Calculate final score bounded between 300 and 900
+    // Calculate final score bounded between 0 and 1000
     let finalScore = base + onTimeDelta + qualityBonus + volumeBonus - overduePenalty - rejectionPenalty;
-    finalScore = Math.max(300, Math.min(900, Math.round(finalScore)));
+    finalScore = Math.max(0, Math.min(1000, Math.round(finalScore)));
 
     let tier = 'Moderate';
     let tierColor = '#b45309';
     let tierBg = '#fef3c7';
 
-    if (finalScore >= 800) {
+    if (finalScore >= 880) {
         tier = 'Exceptional';
         tierColor = '#15803d';
         tierBg = '#dcfce7';
-    } else if (finalScore >= 720) {
+    } else if (finalScore >= 780) {
         tier = 'Very Reliable';
         tierColor = '#059669';
         tierBg = '#d1fae5';
@@ -88,7 +89,7 @@ function calculateReliabilityScore(stats) {
         tier = 'Moderate';
         tierColor = '#b45309';
         tierBg = '#fef3c7';
-    } else if (finalScore >= 520) {
+    } else if (finalScore >= 500) {
         tier = 'Needs Improvement';
         tierColor = '#ea580c';
         tierBg = '#ffedd5';
@@ -100,6 +101,7 @@ function calculateReliabilityScore(stats) {
 
     return {
         score: finalScore,
+        maxScore: 1000,
         tier,
         tierColor,
         tierBg,
@@ -159,7 +161,6 @@ async function getOrganizationReliabilityScores(orgId) {
             GROUP BY u.id, u.name, u.role, u.active
         `).all(orgId, orgId);
 
-        // Compute scores and prepare leaderboard ranking among active members with tasks (employee/manager)
         const scoresMap = {};
         const rankable = [];
         for (const s of stats) {
@@ -189,7 +190,13 @@ async function getOrganizationReliabilityScores(orgId) {
     }
 }
 
+async function getUserReliabilityScore(userId, orgId) {
+    const scoresMap = await getOrganizationReliabilityScores(orgId || 1);
+    return scoresMap[userId] || calculateReliabilityScore({ total_tasks: 0 });
+}
+
 module.exports = {
     calculateReliabilityScore,
-    getOrganizationReliabilityScores
+    getOrganizationReliabilityScores,
+    getUserReliabilityScore
 };
