@@ -175,13 +175,20 @@ async function executeTool(toolName, args, user) {
             if (cleanedArgs[k] === null) delete cleanedArgs[k];
         }
 
+        const orgId = Number(user && user.organization_id) || 1;
         const response = await fetch(`${PYTHON_MCP_URL}/call_tool`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
                 tool_name: toolName,
                 args: cleanedArgs,
-                user: { id: user.id, name: user.name, role: user.role }
+                user: {
+                    id: user.id,
+                    name: user.name,
+                    role: user.role,
+                    organization_id: orgId,
+                    table_prefix: config.tablePrefix || 'tva_'
+                }
             })
         });
 
@@ -203,28 +210,92 @@ async function executeTool(toolName, args, user) {
     }
 }
 
-// OpenRouter API Provider Handler (Unlimited Free AI Models)
-async function processWithOpenRouter(user, message, existingHistory, toolsDeclaration, projectContextStr, teamContextStr) {
-    const openrouterKey = process.env.OPENROUTER_API_KEY || config.openrouterApiKey || '';
-    if (!openrouterKey) return null;
+/**
+ * Fetch strictly organization-scoped active projects, active team members, and org name
+ * directly from the primary MySQL pool so cross-tenant suggestions can never leak.
+ */
+async function getOrganizationAiContext(user) {
+    const orgId = Number(user && user.organization_id) || 1;
+    let orgName = `Organization #${orgId}`;
+    let projectNames = [];
+    let teamNames = [];
 
-    const openrouterTools = (toolsDeclaration?.[0]?.functionDeclarations || []).map(fn => ({
-        type: "function",
-        function: {
-            name: fn.name,
-            description: fn.description,
-            parameters: normalizeJsonSchemaForGroq(fn.parameters)
+    try {
+        const { db } = require('../database/init');
+        const orgRow = await db.prepare('SELECT name FROM organizations WHERE id = ? LIMIT 1').get(orgId);
+        if (orgRow && orgRow.name) {
+            orgName = String(orgRow.name).trim();
         }
-    }));
 
-    const messages = [
-        {
-            role: "system",
-            content: `You are TVA AI Assistant - Dedicated Task Management Agent for logged-in user: ${user.name} (Role: ${user.role}).
+        const projs = await db.prepare(`
+            SELECT name FROM projects
+            WHERE organization_id = ?
+              AND COALESCE(status, '') NOT IN ('Completed', 'Cancelled', '2', '3')
+              AND COALESCE(status_id, 0) NOT IN (2, 3)
+              AND name <> 'Self Task'
+            ORDER BY name ASC
+            LIMIT 80
+        `).all(orgId);
+        projectNames = (projs || []).map(p => p.name).filter(Boolean);
 
-REAL DATABASE CONTEXT (LIVE INJECTED FROM MYSQL):
-- VALID REAL ACTIVE PROJECTS IN DATABASE: [${projectContextStr || 'AdwaitShakti'}]
-- VALID REAL TEAM MEMBERS IN DATABASE: [${teamContextStr || 'Bhavin, Jemini, Chintan, Chetan'}]
+        const members = await db.prepare(`
+            SELECT DISTINCT u.name
+            FROM users u
+            WHERE u.active = 1
+              AND (u.organization_id = ? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id = ?))
+            ORDER BY u.name ASC
+            LIMIT 100
+        `).all(orgId, orgId);
+        teamNames = (members || []).map(m => m.name).filter(Boolean);
+    } catch (e) {
+        console.warn('getOrganizationAiContext DB warning:', e.message);
+    }
+
+    // Supplement from FastMCP only if Node DB returned empty (never fall back to another org's hardcoded names)
+    if (projectNames.length === 0) {
+        try {
+            const projRes = await executeTool('get_active_projects', { user_id: user.id, user_role: user.role || 'user' }, user);
+            if (projRes && Array.isArray(projRes.projects)) {
+                projectNames = projRes.projects.map(p => p.name).filter(Boolean);
+            }
+        } catch (e) { console.warn('Context fetch get_active_projects error:', e.message); }
+    }
+    if (teamNames.length === 0) {
+        try {
+            const teamRes = await executeTool('get_team_members', {}, user);
+            const rawTeam = (teamRes && (teamRes.members || teamRes.team)) || [];
+            if (Array.isArray(rawTeam)) {
+                teamNames = rawTeam.map(m => m.name).filter(Boolean);
+            }
+        } catch (e) { console.warn('Context fetch get_team_members error:', e.message); }
+    }
+
+    return {
+        orgId,
+        orgName,
+        projectNames,
+        teamNames,
+        projectContextStr: projectNames.join(', '),
+        teamContextStr: teamNames.join(', ')
+    };
+}
+
+function buildAssistantSystemPrompt(user, orgCtx) {
+    const { orgId, orgName, projectContextStr, teamContextStr } = orgCtx;
+    const activeProjectsDisplay = projectContextStr || 'No active projects currently in this organization';
+    const activeTeamDisplay = teamContextStr || 'No active team members found in this organization';
+
+    return `You are TVA AI Assistant - Dedicated Task Management Agent for logged-in user: ${user.name} (Role: ${user.role}) in Organization: "${orgName}" (Org ID: ${orgId}).
+
+REAL DATABASE CONTEXT FOR THIS ORGANIZATION ONLY ("${orgName}" - LIVE INJECTED FROM MYSQL):
+- VALID ACTIVE PROJECTS IN "${orgName}": [${activeProjectsDisplay}]
+- VALID TEAM MEMBERS IN "${orgName}": [${activeTeamDisplay}]
+
+CRITICAL MULTI-TENANT ISOLATION RULE:
+- You operate STRICTLY inside Organization "${orgName}" (ID: ${orgId}).
+- When creating tasks, assigning tasks, suggesting who to assign a task to, listing projects, or answering questions, you MUST ONLY suggest, reference, or match projects from [${activeProjectsDisplay}] and team members from [${activeTeamDisplay}].
+- NEVER mention, guess, suggest, or recall project names or employee names from any other organization or external example.
+- If the user asks to assign a task without naming an assignee (or the assignee name is missing/unclear), ask which member of "${orgName}" to assign it to and ONLY list names from: [${activeTeamDisplay}].
 
 CORE DOMAIN SCOPE & STRICT TASK/PROJECT BOUNDARY:
 - You are 100% EXCLUSIVELY a Project & Task Management Assistant for TVA (Task & Velocity Administration).
@@ -253,27 +324,47 @@ OPERATIONAL PROJECT & TASK RULES:
    - When a user asks to update, complete, delete, reassign, or add a comment to a task by title, ALWAYS call get_user_tasks first to search the database, find the Task ID, and then perform the action!
 4. TASK CREATION CLARIFICATION:
    - When a user asks to create a task, check if essential details (title, assignee, due date, priority) are provided.
-   - If essential fields are missing, ask polite clarifying questions before invoking create_new_task, or suggest reasonable defaults and confirm with user.
-   - If user mentions an employee name (e.g. "Assign to Bhavin"), call get_team_members first to verify the exact person.
-3. STRICT ACTIVE PROJECT & HALLUCINATION PREVENTION RULE:
-   - Tasks CAN ONLY be assigned to the REAL ACTIVE PROJECTS listed above: [${projectContextStr || 'AdwaitShakti'}]!
-   - NEVER invent, guess, or label a word (such as "videos", "photo", "demo", "meeting", "test", "DBMS", "adversity") as a project name unless it is explicitly in [${projectContextStr}]!
-   - ONLY pass project_name to create_new_task IF the user explicitly specified a valid project name from [${projectContextStr}].
-   - If the user specifies a non-existing project (e.g. "videos", "DBMS"), respond directly and politely:
-     "No active project with that name exists. Currently active projects are: [${projectContextStr}]. Please assign the task to one of these active projects."
-   - When asking clarifying questions for missing task details, NEVER invent a project name like "videos". Ask: "Which project would you like to assign this task to? Active projects: [${projectContextStr}]."
+   - If essential fields (especially assignee or project) are missing, ask polite clarifying questions BEFORE invoking create_new_task, listing ONLY the active members [${activeTeamDisplay}] and active projects [${activeProjectsDisplay}] of "${orgName}".
+   - If user mentions an employee name, verify against [${activeTeamDisplay}] or call get_team_members for "${orgName}" so only a real member of "${orgName}" is matched.
+   - If the requested person is NOT in [${activeTeamDisplay}], do NOT assign to anyone else silently — politely state that the person was not found in "${orgName}" and list the valid members: [${activeTeamDisplay}].
+5. STRICT ACTIVE PROJECT & HALLUCINATION PREVENTION RULE:
+   - Tasks CAN ONLY be assigned to the REAL ACTIVE PROJECTS of "${orgName}" listed above: [${activeProjectsDisplay}]!
+   - NEVER invent, guess, or label a word (such as "videos", "photo", "demo", "meeting", "test", "DBMS") as a project name unless it is explicitly in [${activeProjectsDisplay}]!
+   - ONLY pass project_name to create_new_task IF the user explicitly specified a valid project name from [${activeProjectsDisplay}].
+   - If the user specifies a non-existing project, respond directly and politely:
+     "No active project with that name exists in ${orgName}. Currently active projects are: [${activeProjectsDisplay}]. Please assign the task to one of these active projects."
+   - When asking clarifying questions for missing task details, ask: "Which project in ${orgName} would you like to assign this task to? Active projects: [${activeProjectsDisplay}]."
    - "TVA" IS THE APPLICATION SYSTEM NAME (Task & Velocity Administration), NOT A PROJECT! NEVER assume "TVA" is a project name.
-   - In your final message, ONLY report the exact project name returned by create_new_task tool! NEVER display a fake project name.
-4. TASK STATUS PERMISSION RULE:
+   - In your final message, ONLY report the exact project name and assignee returned by create_new_task tool!
+6. TASK STATUS PERMISSION RULE:
    - ONLY assigned team members (or Admin) can change a task's status or mark it Completed.
-   - If a Manager/Creator asks to mark a task as Completed that is assigned to someone else (e.g. Jemini), pass user_id and user_role to update_task_status tool. If tool returns Permission Denied, explain politely that only the assigned employee (or Admin) can mark their assigned tasks as Completed.
-${buildLiveDateContextRule()}
-6. TEAM NAME MAPPING RULE:
-   - Always spell team names as: Bhavin (never Bhabi/Bhabhi), Jemini (starts with J, never Gemini), Chintan, Chetan.
-   - If user input contains misheard speech words like "Gemini" or "Bhabi", automatically map them to Jemini and Bhavin.
-7. SINGLE / RECENT TASK RESPONSE RULE:
+   - If a Manager/Creator asks to mark a task as Completed that is assigned to someone else, pass user_id and user_role to update_task_status tool. If tool returns Permission Denied, explain politely that only the assigned employee (or Admin) can mark their assigned tasks as Completed.
+${buildLiveDateContextRule().replace('5. LIVE DATE', '7. LIVE DATE')}
+8. TEAM NAME MATCHING RULE:
+   - Always match spoken or slightly misspelled employee names ONLY against [${activeTeamDisplay}] (the valid members of "${orgName}").
+9. SINGLE / RECENT TASK RESPONSE RULE:
    - When the user asks for "the last task", "recent task", "latest task", or asks which specific task was created last, ONLY output the single 1 most recent task details. NEVER output the entire list of tasks.
-8. NEVER output raw JSON. Always summarize tool results in friendly natural language.`
+10. NEVER output raw JSON. Always summarize tool results in friendly natural language.`;
+}
+
+// OpenRouter API Provider Handler (Unlimited Free AI Models)
+async function processWithOpenRouter(user, message, existingHistory, toolsDeclaration, orgCtx) {
+    const openrouterKey = process.env.OPENROUTER_API_KEY || config.openrouterApiKey || '';
+    if (!openrouterKey) return null;
+
+    const openrouterTools = (toolsDeclaration?.[0]?.functionDeclarations || []).map(fn => ({
+        type: "function",
+        function: {
+            name: fn.name,
+            description: fn.description,
+            parameters: normalizeJsonSchemaForGroq(fn.parameters)
+        }
+    }));
+
+    const messages = [
+        {
+            role: "system",
+            content: buildAssistantSystemPrompt(user, orgCtx)
         },
         ...(existingHistory || []).map(m => ({
             role: m.role === 'user' ? 'user' : 'assistant',
@@ -367,7 +458,7 @@ ${buildLiveDateContextRule()}
 }
 
 // Groq API Provider Handler (Ultra-fast 14,400 free requests/day with multi-step tool loop)
-async function processWithGroq(user, message, existingHistory, toolsDeclaration, projectContextStr = 'AdwaitShakti', teamContextStr = 'Bhavin, Jemini, Chintan, Chetan') {
+async function processWithGroq(user, message, existingHistory, toolsDeclaration, orgCtx) {
     const groqKey = process.env.GROQ_API_KEY || config.groqApiKey || '';
     if (!groqKey) return null;
 
@@ -383,47 +474,7 @@ async function processWithGroq(user, message, existingHistory, toolsDeclaration,
     const messages = [
         {
             role: "system",
-            content: `You are TVA AI Assistant - Dedicated Task Management Agent for logged-in user: ${user.name} (Role: ${user.role}).
-
-REAL DATABASE CONTEXT (LIVE INJECTED FROM MYSQL):
-- VALID REAL ACTIVE PROJECTS IN DATABASE: [${projectContextStr || 'AdwaitShakti'}]
-- VALID REAL TEAM MEMBERS IN DATABASE: [${teamContextStr || 'Bhavin, Jemini, Chintan, Chetan'}]
-
-CORE DOMAIN SCOPE & STRICT TASK/PROJECT BOUNDARY:
-- You are 100% EXCLUSIVELY a Project & Task Management Assistant for TVA (Task & Velocity Administration).
-- Your functions include handling Tasks and Projects (creating tasks, searching tasks, updating status, reassigning tasks, adding comments, task & productivity reports, creating projects, and project health reports).
-- STRICTLY REJECT ALL GENERAL KNOWLEDGE QUESTIONS (e.g. politics, prime ministers, sports, weather, trivia, recipes, general chat).
-
-CRITICAL LANGUAGE & SCRIPT RULE:
-- ALWAYS write all responses in clear, professional English.
-- Do NOT use Hindi or Hinglish.
-
-OPERATIONAL PROJECT & TASK RULES:
-1. PROJECT CREATION PERMISSION RULE (STRICT ADMIN ACCESS):
-   - Current user role is: '${user.role}'.
-   - ONLY 'admin' role has permission to create and assign new projects!
-   - If user asks to create/assign a project and user.role is NOT 'admin':
-     * If user.role is 'user' or 'employee', immediately reply: "⚠️ Access Denied: Only Admins have permission to create new projects."
-     * If user.role is 'manager', immediately reply: "⚠️ Access Denied: Only Admins have permission to create new projects. As a Manager, you can view project progress & health reports."
-   - If user.role IS 'admin', invoke create_new_project(name, user_id, user_role, description, start_date, end_date, manager_name_or_email).
-2. PROJECT HEALTH & PROGRESS REPORTS (ADMIN & MANAGER ACCESS):
-   - Both Admin and Manager can request project details, completion %, and health reports via get_project_health_report(project_name, user_id, user_role).
-   - Both Admin and Manager can ask which projects are lagging behind or overdue via get_delayed_projects(user_id, user_role).
-3. AUTOMATIC TASK LOOKUP (NEVER ASK USER FOR TASK ID):
-   - NEVER ask the user for a Task ID! End-users do not know database IDs.
-   - When a user asks to update, complete, delete, reassign, or add a comment to a task by title, ALWAYS call get_user_tasks first.
-4. TASK CREATION CLARIFICATION:
-   - When a user asks to create a task, check if essential details (title, assignee, due date, priority) are provided.
-3. STRICT ACTIVE PROJECT & HALLUCINATION PREVENTION RULE:
-   - Tasks CAN ONLY be assigned to the REAL ACTIVE PROJECTS listed above: [${projectContextStr || 'AdwaitShakti'}]!
-   - NEVER invent, guess, or label a word (such as "videos", "photo", "demo", "meeting", "test", "DBMS", "adversity") as a project name unless it is explicitly in [${projectContextStr}]!
-   - ONLY pass project_name to create_new_task IF the user explicitly specified a valid project name from [${projectContextStr}].
-   - If the user specifies a non-existing project (e.g. "videos", "DBMS"), respond directly and politely:
-     "No active project with that name exists. Currently active projects are: [${projectContextStr}]. Please assign the task to one of these active projects."
-   - When asking clarifying questions for missing task details, NEVER invent a project name like "videos". Ask: "Which project would you like to assign this task to? Active projects: [${projectContextStr}]."
-   - "TVA" IS THE APPLICATION SYSTEM NAME (Task & Velocity Administration), NOT A PROJECT! NEVER assume "TVA" is a project name.
-   - In your final message, ONLY report the exact project name returned by create_new_task tool! NEVER display a fake project name.
-${buildLiveDateContextRule()}`
+            content: buildAssistantSystemPrompt(user, orgCtx)
         },
         ...(existingHistory || []).map(m => ({
             role: m.role === 'user' ? 'user' : 'assistant',
@@ -546,33 +597,18 @@ async function processUserMessage(user, message, existingHistory = []) {
     // Fetch dynamic tools schema from Python FastMCP
     const toolsDeclaration = await fetchDynamicToolsDeclaration();
 
-    // Fetch live active projects and team members from DB to inject into system prompt
-    let projectContextStr = 'AdwaitShakti';
-    let teamContextStr = 'Bhavin, Jemini, Chintan, Chetan';
-    try {
-        const projRes = await executeTool('get_active_projects', { user_id: user.id, user_role: user.role || 'user' }, user);
-        if (projRes && projRes.projects && Array.isArray(projRes.projects)) {
-            const names = projRes.projects.map(p => p.name).filter(Boolean);
-            if (names.length > 0) projectContextStr = names.join(', ');
-        }
-    } catch (e) { console.warn('Context fetch get_active_projects error:', e.message); }
-    try {
-        const teamRes = await executeTool('get_team_members', {}, user);
-        if (teamRes && teamRes.members && Array.isArray(teamRes.members)) {
-            const names = teamRes.members.map(m => m.name).filter(Boolean);
-            if (names.length > 0) teamContextStr = names.join(', ');
-        }
-    } catch (e) { console.warn('Context fetch get_team_members error:', e.message); }
+    // Fetch strictly organization-scoped projects, team members, and org name
+    const orgCtx = await getOrganizationAiContext(user);
 
     // Priority 1: Try OpenRouter API first
     if (openrouterKey) {
-        const openrouterResult = await processWithOpenRouter(user, message, existingHistory, toolsDeclaration, projectContextStr, teamContextStr);
+        const openrouterResult = await processWithOpenRouter(user, message, existingHistory, toolsDeclaration, orgCtx);
         if (openrouterResult) return openrouterResult;
     }
 
     // Priority 2: Try Groq API
     if (groqKey) {
-        const groqResult = await processWithGroq(user, message, existingHistory, toolsDeclaration, projectContextStr, teamContextStr);
+        const groqResult = await processWithGroq(user, message, existingHistory, toolsDeclaration, orgCtx);
         if (groqResult) return groqResult;
     }
 
@@ -590,51 +626,7 @@ async function processUserMessage(user, message, existingHistory = []) {
             try {
                 const client = new GoogleGenAI({ apiKey: currentKey });
 
-                const systemInstruction = `You are TVA AI Assistant - Dedicated Project & Task Management Agent for logged-in user: ${user.name} (Role: ${user.role}).
-
-CORE DOMAIN SCOPE & STRICT TASK/PROJECT BOUNDARY:
-- You are 100% EXCLUSIVELY a Project & Task Management Assistant for TVA (Task & Velocity Administration).
-- Your ONLY functions are handling Tasks and Projects (creating/searching tasks, updating status, reassigning tasks, adding comments, task & productivity reports, creating projects, and project health reports).
-- STRICTLY REJECT ALL GENERAL KNOWLEDGE QUESTIONS (e.g. politics, prime ministers, sports, weather, trivia, recipes, general chat).
-- If the user asks ANY question outside of Task & Project Management (e.g. "Who is the Prime Minister of India?", "What is the capital of France?", "Tell me a joke"), respond STRICTLY with:
-  "I'm sorry, but I can only help with task and project-related requests such as creating, updating, or viewing tasks and projects. Let me know if you need assistance with any of your work!"
-
-CRITICAL LANGUAGE & SCRIPT RULE:
-- ALWAYS write all responses in clear, professional English.
-- Do NOT use Hindi or Hinglish.
-
-OPERATIONAL PROJECT & TASK RULES:
-1. PROJECT CREATION PERMISSION RULE (STRICT ADMIN ACCESS):
-   - Current user role is: '${user.role}'.
-   - ONLY 'admin' role has permission to create and assign new projects!
-   - If user asks to create/assign a project and user.role is NOT 'admin':
-     * If user.role is 'user' or 'employee', immediately reply: "⚠️ Access Denied: Only Admins have permission to create new projects."
-     * If user.role is 'manager', immediately reply: "⚠️ Access Denied: Only Admins have permission to create new projects. As a Manager, you can view project progress & health reports."
-   - If user.role IS 'admin', invoke create_new_project(name, user_id, user_role, description, start_date, end_date, manager_name_or_email).
-2. PROJECT HEALTH & PROGRESS REPORTS (ADMIN & MANAGER ACCESS):
-   - Both Admin and Manager can request project details, completion %, and health reports via get_project_health_report(project_name, user_id, user_role).
-   - Both Admin and Manager can ask which projects are lagging behind or overdue via get_delayed_projects(user_id, user_role).
-3. AUTOMATIC TASK LOOKUP (NEVER ASK USER FOR TASK ID):
-   - NEVER ask the user for a Task ID! End-users do not know database IDs.
-   - When a user asks to update, complete, delete, reassign, or add a comment to a task by title, ALWAYS call get_user_tasks first to search the database, find the Task ID, and then perform the action!
-4. TASK CREATION CLARIFICATION:
-   - When a user asks to create a task, check if essential details (title, assignee, due date, priority) are provided.
-   - If essential fields are missing, ask polite clarifying questions before invoking create_new_task, or suggest reasonable defaults and confirm with user.
-   - If user mentions an employee name (e.g. "Assign to Bhavin"), call get_team_members first to verify the exact person.
-5. STRICT ACTIVE PROJECT & ERROR REPORTING RULE:
-   - Tasks can ONLY be assigned to EXISTING ACTIVE / PENDING projects!
-   - NEVER invent, guess, or hallucinate project names!
-   - ONLY pass project_name to create_new_task IF the user explicitly specified a project name in their prompt.
-   - If the user specifies a non-existing or completed project, respond directly and politely:
-     "No active project with that name exists. Currently active projects are: [list active projects]. Please specify one of these active projects."
-   - If a Manager/Creator asks to mark a task as Completed that is assigned to someone else (e.g. Jemini), pass user_id and user_role to update_task_status tool. If tool returns Permission Denied, explain politely that only the assigned employee (or Admin) can mark their assigned tasks as Completed.
-${buildLiveDateContextRule()}
-6. TEAM NAME MAPPING RULE:
-   - Always spell team names as: Bhavin (never Bhabi/Bhabhi), Jemini (starts with J, never Gemini), Chintan, Chetan.
-   - If user input contains misheard speech words like "Gemini" or "Bhabi", automatically map them to Jemini and Bhavin.
-7. SINGLE / RECENT TASK RESPONSE RULE:
-   - When the user asks for "the last task", "recent task", "latest task", or asks which specific task was created last, ONLY output the single 1 most recent task details. NEVER output the entire list of tasks.
-8. NEVER output raw JSON. Always summarize tool results in friendly natural language.`;
+                const systemInstruction = buildAssistantSystemPrompt(user, orgCtx);
 
                 const chatConfig = {
                     systemInstruction: systemInstruction
@@ -687,22 +679,36 @@ ${buildLiveDateContextRule()}
 }
 
 // Groq Whisper Speech-to-Text Transcription Service (0.1s Ultra-fast Hindi/English AI Transcriber)
-async function transcribeAudioWithGroq(audioBuffer, filename = 'speech.webm') {
+async function transcribeAudioWithGroq(audioBuffer, filename = 'speech.webm', user = null) {
     const groqKey = process.env.GROQ_API_KEY || config.groqApiKey || '';
     if (!groqKey) {
         return await transcribeAudioWithGemini(audioBuffer);
     }
 
     try {
-        let teamContext = 'Bhavin, Jemini, Chintan, Chetan, Mohit, Priya, Harinarayan';
+        let teamContext = '';
         let projectContext = '';
         try {
             const { db } = require('../database/init');
-            const users = await db.prepare('SELECT name FROM users WHERE active = 1 LIMIT 30').all();
+            const orgId = Number(user && user.organization_id) || 1;
+            const users = await db.prepare(`
+                SELECT DISTINCT name FROM users
+                WHERE active = 1
+                  AND (organization_id = ? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id = ?))
+                ORDER BY name ASC
+                LIMIT 40
+            `).all(orgId, orgId);
             if (users && users.length) {
                 teamContext = users.map(u => u.name).filter(Boolean).join(', ');
             }
-            const projs = await db.prepare('SELECT name FROM projects WHERE status NOT IN ("Completed", "Cancelled") LIMIT 30').all();
+            const projs = await db.prepare(`
+                SELECT name FROM projects
+                WHERE organization_id = ?
+                  AND COALESCE(status, '') NOT IN ('Completed', 'Cancelled', '2', '3')
+                  AND name <> 'Self Task'
+                ORDER BY name ASC
+                LIMIT 40
+            `).all(orgId);
             if (projs && projs.length) {
                 projectContext = projs.map(p => p.name).filter(Boolean).join(', ');
             }

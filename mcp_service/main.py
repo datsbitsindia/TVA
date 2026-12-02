@@ -1,12 +1,17 @@
 import os
+import re
+from pathlib import Path
 import mysql.connector
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from typing import Optional, Any, Dict
+from typing import Optional, Any, Dict, List
 from dotenv import load_dotenv
 from fastmcp import FastMCP
 
-# Load environment variables
+# Load environment variables from parent root .env if present, then local .env
+ROOT_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+if ROOT_ENV_PATH.exists():
+    load_dotenv(dotenv_path=ROOT_ENV_PATH)
 load_dotenv()
 
 # MySQL Database connection configuration
@@ -15,6 +20,7 @@ DB_USER = os.getenv("DB_USER", "root")
 DB_PASSWORD = os.getenv("DB_PASSWORD", "")
 DB_NAME = os.getenv("DB_NAME", "tva_db")
 DB_PORT = int(os.getenv("DB_PORT", 3306))
+
 
 def get_db_connection():
     try:
@@ -30,28 +36,39 @@ def get_db_connection():
         print(f"Database Connection Error: {e}")
         return None
 
+
 # Initialize FastMCP App
 mcp = FastMCP("TVA Python Tools")
 
 STATUS_STR_TO_NUM = {'pending': 0, 'in progress': 1, 'completed': 2, 'cancelled': 3}
 STATUS_NUM_TO_STR = {0: 'Pending', 1: 'In Progress', 2: 'Completed', 3: 'Cancelled', 4: 'Planned', 5: 'Generated', 6: 'Missed'}
 PRIORITY_STR_TO_NUM = {
-    'low': 0, 
+    'low': 0,
     'medium': 1, 'normal': 1,
     'high': 2, 'hi': 2, 'hi priority': 2, 'very high': 2, 'higher': 2,
     'critical': 3, 'urgent': 3, 'highest': 3
 }
 PRIORITY_NUM_TO_STR = {0: 'Low', 1: 'Medium', 2: 'High', 3: 'Critical'}
 
-TABLE_PREFIX = os.getenv("TABLE_PREFIX", "dataevol_")
+TABLE_PREFIX = os.getenv("TABLE_PREFIX", "tva_")
 
-def get_table_name(conn, base_name: str) -> str:
-    """Find actual table name in MySQL database (e.g. dataevol_tasks vs tasks)"""
+
+def sanitize_prefix(table_prefix: Optional[str] = None) -> str:
+    raw = (table_prefix or TABLE_PREFIX or "tva_").strip()
+    cleaned = re.sub(r"[^a-zA-Z0-9_]", "", raw)
+    return cleaned or "tva_"
+
+
+def get_table_name(conn, base_name: str, table_prefix: Optional[str] = None) -> str:
+    """Find actual table name in MySQL database using the active app prefix (default tva_)."""
+    active_prefix = sanitize_prefix(table_prefix)
     try:
         cursor = conn.cursor()
-        prefixed = f"{TABLE_PREFIX}{base_name}"
-        cursor.execute("SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s AND TABLE_NAME IN (%s, %s)", 
-                       (DB_NAME, prefixed, base_name))
+        prefixed = f"{active_prefix}{base_name}"
+        cursor.execute(
+            "SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s AND TABLE_NAME IN (%s, %s)",
+            (DB_NAME, prefixed, base_name)
+        )
         rows = cursor.fetchall()
         cursor.close()
         found_names = [r[0] for r in rows]
@@ -61,49 +78,146 @@ def get_table_name(conn, base_name: str) -> str:
             return base_name
     except Exception as e:
         print(f"Table resolver error: {e}")
-    return f"{TABLE_PREFIX}{base_name}"
+    return f"{active_prefix}{base_name}"
+
+
+def table_exists(conn, table_name: str) -> bool:
+    try:
+        cursor = conn.cursor()
+        cursor.execute(
+            "SELECT 1 FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s AND TABLE_NAME=%s LIMIT 1",
+            (DB_NAME, table_name)
+        )
+        row = cursor.fetchone()
+        cursor.close()
+        return bool(row)
+    except Exception:
+        return False
+
+
+def resolve_org_id(conn, user: Dict[str, Any], table_prefix: Optional[str] = None) -> int:
+    """Resolve trusted organization_id from session payload or look up from user row."""
+    raw_org = user.get("organization_id")
+    if raw_org is not None and str(raw_org).strip().isdigit() and int(raw_org) > 0:
+        return int(raw_org)
+
+    uid = user.get("id")
+    if conn and uid:
+        try:
+            u_tbl = get_table_name(conn, "users", table_prefix)
+            cursor = conn.cursor(dictionary=True)
+            cursor.execute(f"SELECT organization_id FROM `{u_tbl}` WHERE id = %s LIMIT 1", (int(uid),))
+            row = cursor.fetchone()
+            cursor.close()
+            if row and row.get("organization_id"):
+                return int(row["organization_id"])
+        except Exception:
+            pass
+    return 1
+
+
+def fetch_org_members_internal(conn, organization_id: int, table_prefix: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Fetch active members strictly belonging to the given organization_id."""
+    u_tbl = get_table_name(conn, "users", table_prefix)
+    uo_tbl = get_table_name(conn, "user_organizations", table_prefix)
+    cursor = conn.cursor(dictionary=True)
+
+    if table_exists(conn, uo_tbl):
+        cursor.execute(f"""
+            SELECT DISTINCT id, name, email, role, department, designation
+            FROM `{u_tbl}`
+            WHERE active = 1
+              AND (organization_id = %s OR id IN (SELECT user_id FROM `{uo_tbl}` WHERE organization_id = %s))
+            ORDER BY name
+        """, (organization_id, organization_id))
+    else:
+        cursor.execute(f"""
+            SELECT id, name, email, role, department, designation
+            FROM `{u_tbl}`
+            WHERE active = 1 AND organization_id = %s
+            ORDER BY name
+        """, (organization_id,))
+
+    members = cursor.fetchall() or []
+    cursor.close()
+    return members
+
+
+def find_org_member_by_query(conn, query_text: str, organization_id: int, table_prefix: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Resolve a user by email or name strictly within the given organization_id."""
+    if not query_text or not str(query_text).strip():
+        return None
+    q = str(query_text).strip()
+    u_tbl = get_table_name(conn, "users", table_prefix)
+    uo_tbl = get_table_name(conn, "user_organizations", table_prefix)
+    cursor = conn.cursor(dictionary=True)
+
+    org_clause = (
+        f"(organization_id = %s OR id IN (SELECT user_id FROM `{uo_tbl}` WHERE organization_id = %s))"
+        if table_exists(conn, uo_tbl)
+        else "organization_id = %s"
+    )
+    org_params = (organization_id, organization_id) if table_exists(conn, uo_tbl) else (organization_id,)
+
+    # 1. Exact email or name match first
+    cursor.execute(
+        f"SELECT id, name, email FROM `{u_tbl}` WHERE active = 1 AND {org_clause} AND (LOWER(email) = LOWER(%s) OR LOWER(TRIM(name)) = LOWER(%s)) LIMIT 1",
+        org_params + (q, q)
+    )
+    row = cursor.fetchone()
+    if row:
+        cursor.close()
+        return row
+
+    # 2. Partial match within same organization only
+    cursor.execute(
+        f"SELECT id, name, email FROM `{u_tbl}` WHERE active = 1 AND {org_clause} AND (email LIKE %s OR name LIKE %s) ORDER BY name LIMIT 1",
+        org_params + (f"%{q}%", f"%{q}%")
+    )
+    row = cursor.fetchone()
+    cursor.close()
+    return row
+
 
 # --- TOOL DEFINITIONS ---
 
 @mcp.tool()
-def get_user_tasks(user_id: int, user_role: str = "user", status: Optional[str] = None, priority: Optional[str] = None, 
+def get_user_tasks(user_id: int, user_role: str = "user", status: Optional[str] = None, priority: Optional[str] = None,
                    task_type: Optional[str] = None, start_date: Optional[str] = None, end_date: Optional[str] = None,
-                   date_field: Optional[str] = "either") -> dict:
-    """Fetch tasks matching the Dashboard UI. Supports task_type ('todo', 'assigned', 'all'), status ('Pending', 'In Progress', 'Completed', 'Overdue'), date range (start_date, end_date in YYYY-MM-DD), and date_field ('created_at' for created date, 'due_date' for due date, 'either' for both)."""
+                   date_field: Optional[str] = "either", organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Fetch tasks matching the Dashboard UI strictly scoped to the user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
-    
+
     try:
-        t_tbl = get_table_name(conn, "tasks")
-        p_tbl = get_table_name(conn, "projects")
-        u_tbl = get_table_name(conn, "users")
-        a_tbl = get_table_name(conn, "task_assignees")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
+        p_tbl = get_table_name(conn, "projects", table_prefix)
+        u_tbl = get_table_name(conn, "users", table_prefix)
+        a_tbl = get_table_name(conn, "task_assignees", table_prefix)
 
         cursor = conn.cursor(dictionary=True)
         assignees_subquery = f"COALESCE((SELECT GROUP_CONCAT(ta.user_id) FROM `{a_tbl}` ta WHERE ta.task_id=t.id), t.assigned_to)"
 
-        query = f"""SELECT t.id, t.title, t.description, t.priority, t.status, t.due_date, t.created_at, t.created_by, t.assigned_to, 
+        query = f"""SELECT t.id, t.title, t.description, t.priority, t.status, t.due_date, t.created_at, t.created_by, t.assigned_to,
                            p.name as project_name, u_creator.name as created_by_name,
-                           (SELECT GROUP_CONCAT(u.name SEPARATOR ', ') FROM `{u_tbl}` u WHERE FIND_IN_SET(u.id, {assignees_subquery}) > 0) as assigned_to_names 
-                   FROM `{t_tbl}` t 
-                   LEFT JOIN `{p_tbl}` p ON t.project_id = p.id 
+                           (SELECT GROUP_CONCAT(u.name SEPARATOR ', ') FROM `{u_tbl}` u WHERE FIND_IN_SET(u.id, {assignees_subquery}) > 0) as assigned_to_names
+                   FROM `{t_tbl}` t
+                   LEFT JOIN `{p_tbl}` p ON t.project_id = p.id
                    LEFT JOIN `{u_tbl}` u_creator ON t.created_by = u_creator.id
-                   WHERE 1=1"""
-        params = []
+                   WHERE t.organization_id = %s"""
+        params = [organization_id]
 
         # Map task_type to Dashboard UI Tabs (Default: 'todo' = To Do tab/Tasks assigned to me)
         t_type = (task_type or 'todo').lower().strip()
         if t_type in ['assigned', 'assigned-by-me', 'assigned_by_me', 'assigned_out', 'assigned-out']:
-            # Assigned Tab (assigned-by-me): created_by = user_id AND user_id NOT in assigned_to
             query += f" AND t.created_by = %s AND (FIND_IN_SET(%s, {assignees_subquery}) = 0 OR t.assigned_to IS NULL)"
             params.extend([user_id, str(user_id)])
         elif t_type in ['all', 'both']:
-            if user_role != 'admin':
+            if (user_role or '').lower().strip() != 'admin':
                 query += f" AND (FIND_IN_SET(%s, {assignees_subquery}) > 0 OR t.created_by = %s)"
                 params.extend([str(user_id), user_id])
         else:
-            # Default 'todo' (assigned-to-me): user_id MUST be present in assignees_subquery
             query += f" AND FIND_IN_SET(%s, {assignees_subquery}) > 0"
             params.append(str(user_id))
 
@@ -111,15 +225,15 @@ def get_user_tasks(user_id: int, user_role: str = "user", status: Optional[str] 
         if status:
             s_lower = status.lower().strip()
             if s_lower == 'pending':
-                query += " AND (t.status IN (0, 4) OR t.status_id IN (0, 4) OR LOWER(t.status) IN ('pending', 'planned'))"
+                query += " AND (t.status IN (0, 4) OR COALESCE(t.status_id, 0) IN (0, 4) OR LOWER(t.status) IN ('pending', 'planned'))"
             elif s_lower in ['in progress', 'in_progress']:
-                query += " AND (t.status = 1 OR t.status_id = 1 OR LOWER(t.status) = 'in progress')"
+                query += " AND (t.status = 1 OR COALESCE(t.status_id, 0) = 1 OR LOWER(t.status) = 'in progress')"
             elif s_lower == 'completed':
-                query += " AND (t.status = 2 OR t.status_id = 2 OR LOWER(t.status) = 'completed')"
+                query += " AND (t.status = 2 OR COALESCE(t.status_id, 0) = 2 OR LOWER(t.status) = 'completed')"
             elif s_lower in ['cancelled', 'canceled']:
-                query += " AND (t.status = 3 OR t.status_id = 3 OR LOWER(t.status) IN ('cancelled', 'canceled'))"
+                query += " AND (t.status = 3 OR COALESCE(t.status_id, 0) = 3 OR LOWER(t.status) IN ('cancelled', 'canceled'))"
             elif s_lower == 'overdue':
-                query += " AND t.due_date IS NOT NULL AND t.due_date < CURDATE() AND t.status NOT IN (2, 3)"
+                query += " AND t.due_date IS NOT NULL AND t.due_date < CURDATE() AND COALESCE(t.status_id, 0) NOT IN (2, 3) AND LOWER(CAST(t.status AS CHAR)) NOT IN ('2', '3', 'completed', 'cancelled')"
 
         if priority:
             p_lower = priority.lower().strip()
@@ -127,7 +241,6 @@ def get_user_tasks(user_id: int, user_role: str = "user", status: Optional[str] 
             query += " AND (t.priority = %s OR t.priority_id = %s OR LOWER(t.priority) = %s)"
             params.extend([p_num, p_num, p_lower])
 
-        # Date Range Filter (date_field: 'created_at', 'due_date', or 'either')
         df_mode = (date_field or 'either').lower().strip()
 
         if start_date and end_date:
@@ -166,8 +279,8 @@ def get_user_tasks(user_id: int, user_role: str = "user", status: Optional[str] 
         tasks = cursor.fetchall()
 
         for t in tasks:
-            t["status_str"] = STATUS_NUM_TO_STR.get(t["status"], "Pending")
-            t["priority_str"] = PRIORITY_NUM_TO_STR.get(t["priority"], "Medium")
+            t["status_str"] = STATUS_NUM_TO_STR.get(t["status"], str(t["status"]) if t["status"] is not None else "Pending")
+            t["priority_str"] = PRIORITY_NUM_TO_STR.get(t["priority"], str(t["priority"]) if t["priority"] is not None else "Medium")
             t["due_date"] = str(t["due_date"]) if t["due_date"] else "No Due Date"
             t["created_at"] = str(t["created_at"])[:10] if t["created_at"] else "N/A"
 
@@ -175,6 +288,7 @@ def get_user_tasks(user_id: int, user_role: str = "user", status: Optional[str] 
             "count": len(tasks),
             "applied_filter": {
                 "user_id": user_id,
+                "organization_id": organization_id,
                 "task_type": task_type or "all",
                 "status": status or "all",
                 "priority": priority or "all"
@@ -186,34 +300,35 @@ def get_user_tasks(user_id: int, user_role: str = "user", status: Optional[str] 
     finally:
         conn.close()
 
+
 @mcp.tool()
-def get_task_details(task_id: int) -> dict:
-    """Fetch complete details of a specific task by Task ID including description, assigned users, creator, project, and status."""
+def get_task_details(task_id: int, organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Fetch complete details of a specific task by Task ID strictly within the active organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        t_tbl = get_table_name(conn, "tasks")
-        p_tbl = get_table_name(conn, "projects")
-        u_tbl = get_table_name(conn, "users")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
+        p_tbl = get_table_name(conn, "projects", table_prefix)
+        u_tbl = get_table_name(conn, "users", table_prefix)
 
         cursor = conn.cursor(dictionary=True)
         cursor.execute(f"""
             SELECT t.id, t.title, t.description, t.priority, t.status, t.due_date, t.created_at,
                    p.name as project_name, u_creator.name as created_by_name,
                    (SELECT GROUP_CONCAT(u.name SEPARATOR ', ') FROM `{u_tbl}` u WHERE FIND_IN_SET(u.id, t.assigned_to) > 0) as assigned_to_names
-            FROM `{t_tbl}` t 
+            FROM `{t_tbl}` t
             LEFT JOIN `{p_tbl}` p ON t.project_id = p.id
             LEFT JOIN `{u_tbl}` u_creator ON t.created_by = u_creator.id
-            WHERE t.id = %s
-        """, (task_id,))
+            WHERE t.id = %s AND t.organization_id = %s
+        """, (task_id, organization_id))
         task = cursor.fetchone()
         if not task:
-            return {"error": f"Task ID {task_id} not found."}
+            return {"error": f"Task ID {task_id} not found in this organization."}
 
-        task["status_str"] = STATUS_NUM_TO_STR.get(task["status"], "Pending")
-        task["priority_str"] = PRIORITY_NUM_TO_STR.get(task["priority"], "Medium")
+        task["status_str"] = STATUS_NUM_TO_STR.get(task["status"], str(task["status"]) if task["status"] is not None else "Pending")
+        task["priority_str"] = PRIORITY_NUM_TO_STR.get(task["priority"], str(task["priority"]) if task["priority"] is not None else "Medium")
         task["due_date"] = str(task["due_date"]) if task["due_date"] else None
         task["created_at"] = str(task["created_at"]) if task["created_at"] else None
         return {"task": task}
@@ -222,43 +337,52 @@ def get_task_details(task_id: int) -> dict:
     finally:
         conn.close()
 
-def resolve_project_id(conn, project_name_input: Optional[str]) -> Optional[int]:
-    """Super flexible project resolver: handles typos, phonetics, partial names, SOUNDEX, and word tokens for ACTIVE / PENDING projects ONLY."""
+
+def resolve_project_id(conn, project_name_input: Optional[str], organization_id: int = 1, table_prefix: Optional[str] = None) -> Optional[int]:
+    """Resolve active project ID strictly within the caller's organization_id."""
     if not conn or not project_name_input or not str(project_name_input).strip():
         return None
 
     try:
-        p_tbl = get_table_name(conn, "projects")
+        p_tbl = get_table_name(conn, "projects", table_prefix)
         cursor = conn.cursor(dictionary=True)
         p_clean = str(project_name_input).strip()
-        active_cond = "AND status NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled') AND status_id NOT IN (2, 3)"
+        active_cond = "AND organization_id = %s AND COALESCE(status, '') NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled') AND COALESCE(status_id, 0) NOT IN (2, 3)"
 
         # 1. Direct LIKE %name%
-        cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE name LIKE %s {active_cond} LIMIT 1", (f"%{p_clean}%",))
+        cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE name LIKE %s {active_cond} LIMIT 1", (f"%{p_clean}%", organization_id))
         r = cursor.fetchone()
         if r:
             return r["id"]
 
-        # 1b. Space-insensitive & punctuation-agnostic search (e.g. 'admit shakti', 'adwait, shakti' vs 'AdwaitShakti')
+        # 1b. Space-insensitive & punctuation-agnostic search
         p_nospace = p_clean.replace('.', '').replace(',', '').replace(' ', '').replace('-', '').replace('_', '').lower()
-        cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE LOWER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(name, ' ', ''), '-', ''), '_', ''), '.', ''), ',', '')) LIKE %s {active_cond} LIMIT 1", (f"%{p_nospace}%",))
+        cursor.execute(
+            f"SELECT id FROM `{p_tbl}` WHERE LOWER(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(name, ' ', ''), '-', ''), '_', ''), '.', ''), ',', '')) LIKE %s {active_cond} LIMIT 1",
+            (f"%{p_nospace}%", organization_id)
+        )
         r = cursor.fetchone()
         if r:
             return r["id"]
 
-        # 2. Tokenized word search (e.g. 'Advait', 'Sakti', 'Adwait', 'Shakti')
+        # 2. Tokenized word search
         words = [w.strip() for w in p_clean.replace('-', ' ').replace('_', ' ').split() if len(w.strip()) >= 2]
         for w in words:
-            cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE (name LIKE %s OR %s LIKE CONCAT('%%', name, '%%')) AND name <> 'Self Task' {active_cond} LIMIT 1", 
-                           (f"%{w}%", w))
+            cursor.execute(
+                f"SELECT id FROM `{p_tbl}` WHERE (name LIKE %s OR %s LIKE CONCAT('%%', name, '%%')) AND name <> 'Self Task' {active_cond} LIMIT 1",
+                (f"%{w}%", w, organization_id)
+            )
             r = cursor.fetchone()
             if r:
                 return r["id"]
 
-        # 3. SOUNDEX Phonetic Match (e.g. 'Advait' vs 'Adwait', 'Sakti' vs 'Shakti')
+        # 3. SOUNDEX Phonetic Match within org
         for w in words:
             try:
-                cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE SOUNDEX(name) = SOUNDEX(%s) AND name <> 'Self Task' {active_cond} LIMIT 1", (w,))
+                cursor.execute(
+                    f"SELECT id FROM `{p_tbl}` WHERE SOUNDEX(name) = SOUNDEX(%s) AND name <> 'Self Task' {active_cond} LIMIT 1",
+                    (w, organization_id)
+                )
                 r = cursor.fetchone()
                 if r:
                     return r["id"]
@@ -270,19 +394,21 @@ def resolve_project_id(conn, project_name_input: Optional[str]) -> Optional[int]
         print("resolve_project_id error:", e)
         return None
 
-def fetch_active_projects_internal(conn) -> list:
-    """Internal helper to query active projects from MySQL database."""
+
+def fetch_active_projects_internal(conn, organization_id: int = 1, table_prefix: Optional[str] = None) -> list:
+    """Internal helper to query active projects strictly scoped to organization_id."""
     try:
-        p_tbl = get_table_name(conn, "projects")
+        p_tbl = get_table_name(conn, "projects", table_prefix)
         cursor = conn.cursor(dictionary=True)
         cursor.execute(f"""
-            SELECT id, name, status, start_date, end_date 
-            FROM `{p_tbl}` 
-            WHERE status NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled') 
-              AND status_id NOT IN (2, 3) 
+            SELECT id, name, status, start_date, end_date
+            FROM `{p_tbl}`
+            WHERE organization_id = %s
+              AND COALESCE(status, '') NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled')
+              AND COALESCE(status_id, 0) NOT IN (2, 3)
               AND name <> 'Self Task'
             ORDER BY name ASC
-        """)
+        """, (organization_id,))
         projects = cursor.fetchall() or []
         for p in projects:
             p["start_date"] = str(p["start_date"]) if p.get("start_date") else None
@@ -292,25 +418,27 @@ def fetch_active_projects_internal(conn) -> list:
         print("fetch_active_projects_internal error:", e)
         return []
 
+
 @mcp.tool()
-def get_active_projects(user_id: int, user_role: str = "user") -> dict:
-    """Fetch all active (in-progress/pending) projects from database (excluding completed and cancelled projects)."""
+def get_active_projects(user_id: int, user_role: str = "user", organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Fetch all active (in-progress/pending) projects strictly for the user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        projects = fetch_active_projects_internal(conn)
-        return {"projects": projects}
+        projects = fetch_active_projects_internal(conn, organization_id, table_prefix)
+        return {"projects": projects, "organization_id": organization_id}
     except Exception as e:
         return {"error": str(e)}
     finally:
         conn.close()
 
+
 @mcp.tool()
-def create_new_project(name: str, user_id: int, user_role: str = "user", description: Optional[str] = None, 
-                       start_date: Optional[str] = None, end_date: Optional[str] = None, 
-                       manager_name_or_email: Optional[str] = None) -> dict:
+def create_new_project(name: str, user_id: int, user_role: str = "user", description: Optional[str] = None,
+                       start_date: Optional[str] = None, end_date: Optional[str] = None,
+                       manager_name_or_email: Optional[str] = None, organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
     u_role = (user_role or "user").lower().strip()
     if u_role != 'admin':
         return {
@@ -322,31 +450,31 @@ def create_new_project(name: str, user_id: int, user_role: str = "user", descrip
         return {"error": "Database connection failed."}
 
     try:
-        p_tbl = get_table_name(conn, "projects")
-        u_tbl = get_table_name(conn, "users")
+        p_tbl = get_table_name(conn, "projects", table_prefix)
         cursor = conn.cursor(dictionary=True)
 
-        cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE LOWER(name) = %s AND status NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled') LIMIT 1", (name.lower().strip(),))
+        cursor.execute(
+            f"SELECT id FROM `{p_tbl}` WHERE organization_id = %s AND LOWER(name) = %s AND COALESCE(status, '') NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled') LIMIT 1",
+            (organization_id, name.lower().strip())
+        )
         if cursor.fetchone():
-            return {"error": f"Project '{name}' already exists and is currently active."}
+            return {"error": f"Project '{name}' already exists in this organization and is currently active."}
 
         manager_id = str(user_id)
         if manager_name_or_email and str(manager_name_or_email).strip():
-            cursor.execute(f"SELECT id FROM `{u_tbl}` WHERE email LIKE %s OR name LIKE %s LIMIT 1", 
-                           (f"%{manager_name_or_email}%", f"%{manager_name_or_email}%"))
-            mgr_row = cursor.fetchone()
+            mgr_row = find_org_member_by_query(conn, manager_name_or_email, organization_id, table_prefix)
             if mgr_row:
                 manager_id = str(mgr_row["id"])
-
-        cursor.execute(f"SELECT organization_id FROM `{u_tbl}` WHERE id = %s LIMIT 1", (user_id,))
-        usr_row = cursor.fetchone()
-        org_id = usr_row["organization_id"] if (usr_row and usr_row.get("organization_id")) else 1
+            else:
+                members = fetch_org_members_internal(conn, organization_id, table_prefix)
+                member_names = ", ".join([m["name"] for m in members]) or "None"
+                return {"error": f"Manager '{manager_name_or_email}' was not found in this organization. Valid members are: {member_names}."}
 
         s_id = 4
         cursor.execute(f"""
             INSERT INTO `{p_tbl}` (name, description, start_date, end_date, created_by, manager_id, status, status_id, organization_id)
             VALUES (%s, %s, %s, %s, %s, %s, 'Planned', %s, %s)
-        """, (name.strip(), description or f"Project {name}", start_date or None, end_date or None, user_id, manager_id, s_id, org_id))
+        """, (name.strip(), description or f"Project {name}", start_date or None, end_date or None, user_id, manager_id, s_id, organization_id))
         conn.commit()
 
         project_id = cursor.lastrowid
@@ -359,7 +487,8 @@ def create_new_project(name: str, user_id: int, user_role: str = "user", descrip
                 "start_date": start_date,
                 "end_date": end_date,
                 "status": "Planned",
-                "manager_id": manager_id
+                "manager_id": manager_id,
+                "organization_id": organization_id
             }
         }
     except Exception as e:
@@ -367,39 +496,45 @@ def create_new_project(name: str, user_id: int, user_role: str = "user", descrip
     finally:
         conn.close()
 
+
 @mcp.tool()
-def get_project_health_report(project_name: str, user_id: int, user_role: str = "user") -> dict:
-    """Get comprehensive progress, task metrics, completion %, and status of a specific project."""
+def get_project_health_report(project_name: str, user_id: int, user_role: str = "user", organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Get comprehensive progress, task metrics, completion %, and status of a specific project within the user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        p_tbl = get_table_name(conn, "projects")
-        t_tbl = get_table_name(conn, "tasks")
-        u_tbl = get_table_name(conn, "users")
+        p_tbl = get_table_name(conn, "projects", table_prefix)
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
+        u_tbl = get_table_name(conn, "users", table_prefix)
 
-        project_id = resolve_project_id(conn, project_name)
+        project_id = resolve_project_id(conn, project_name, organization_id, table_prefix)
         if not project_id:
-            return {"error": f"Project '{project_name}' not found."}
+            active_projs = fetch_active_projects_internal(conn, organization_id, table_prefix)
+            p_names = ", ".join([p["name"] for p in active_projs]) or "None"
+            return {"error": f"Project '{project_name}' not found in this organization. Active projects: {p_names}."}
 
         cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT * FROM `{p_tbl}` WHERE id = %s", (project_id,))
+        cursor.execute(f"SELECT * FROM `{p_tbl}` WHERE id = %s AND organization_id = %s", (project_id, organization_id))
         proj = cursor.fetchone()
         if not proj:
-            return {"error": f"Project ID #{project_id} not found."}
+            return {"error": f"Project ID #{project_id} not found in this organization."}
 
-        cursor.execute(f"SELECT status, status_id, due_date FROM `{t_tbl}` WHERE project_id = %s", (project_id,))
+        cursor.execute(f"SELECT status, status_id, due_date FROM `{t_tbl}` WHERE project_id = %s AND organization_id = %s", (project_id, organization_id))
         tasks = cursor.fetchall() or []
 
         total_tasks = len(tasks)
         completed_tasks = sum(1 for t in tasks if str(t.get("status")).lower() in ['2', 'completed'])
         in_progress_tasks = sum(1 for t in tasks if str(t.get("status")).lower() in ['1', 'in progress'])
         pending_tasks = sum(1 for t in tasks if str(t.get("status")).lower() in ['0', '4', 'pending', 'planned'])
-        
+
         from datetime import date
         today_str = date.today().isoformat()
-        overdue_tasks = sum(1 for t in tasks if t.get("due_date") and str(t["due_date"]) < today_str and str(t.get("status")).lower() not in ['2', '3', 'completed', 'cancelled'])
+        overdue_tasks = sum(
+            1 for t in tasks
+            if t.get("due_date") and str(t["due_date"]) < today_str and str(t.get("status")).lower() not in ['2', '3', 'completed', 'cancelled']
+        )
 
         completion_rate = round((completed_tasks / total_tasks * 100), 1) if total_tasks > 0 else 0.0
 
@@ -412,7 +547,7 @@ def get_project_health_report(project_name: str, user_id: int, user_role: str = 
 
         return {
             "project_name": proj["name"],
-            "status": STATUS_NUM_TO_STR.get(proj.get("status_id"), "In Progress"),
+            "status": STATUS_NUM_TO_STR.get(proj.get("status_id"), str(proj.get("status") or "In Progress")),
             "start_date": str(proj.get("start_date")) if proj.get("start_date") else None,
             "end_date": str(proj.get("end_date")) if proj.get("end_date") else None,
             "managers": mgr_names,
@@ -428,19 +563,20 @@ def get_project_health_report(project_name: str, user_id: int, user_role: str = 
     finally:
         conn.close()
 
+
 @mcp.tool()
-def get_delayed_projects(user_id: int, user_role: str = "user") -> dict:
-    """Fetch active projects that have overdue tasks or passed deadlines."""
+def get_delayed_projects(user_id: int, user_role: str = "user", organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Fetch active projects in the user's organization that have overdue tasks or passed deadlines."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        active_projects = fetch_active_projects_internal(conn)
+        active_projects = fetch_active_projects_internal(conn, organization_id, table_prefix)
         if not active_projects:
             return {"delayed_projects": []}
 
-        t_tbl = get_table_name(conn, "tasks")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
         cursor = conn.cursor(dictionary=True)
         from datetime import date
         today_str = date.today().isoformat()
@@ -449,10 +585,10 @@ def get_delayed_projects(user_id: int, user_role: str = "user") -> dict:
         for p in active_projects:
             p_id = p["id"]
             cursor.execute(f"""
-                SELECT COUNT(*) as cnt FROM `{t_tbl}` 
-                WHERE project_id = %s AND due_date IS NOT NULL AND due_date < %s 
-                  AND status NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled')
-            """, (p_id, today_str))
+                SELECT COUNT(*) as cnt FROM `{t_tbl}`
+                WHERE project_id = %s AND organization_id = %s AND due_date IS NOT NULL AND due_date < %s
+                  AND COALESCE(status, '') NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled')
+            """, (p_id, organization_id, today_str))
             res = cursor.fetchone()
             overdue_cnt = res["cnt"] if res else 0
 
@@ -473,40 +609,62 @@ def get_delayed_projects(user_id: int, user_role: str = "user") -> dict:
     finally:
         conn.close()
 
+
 @mcp.tool()
-def create_new_task(title: str, user_id: int, description: Optional[str] = None, priority: Optional[str] = "Medium", 
-                    assigned_to_email: Optional[str] = None, project_name: Optional[str] = None, due_date: Optional[str] = None) -> dict:
-    """Create a new task in the database for a user and project."""
+def create_new_task(title: str, user_id: int, description: Optional[str] = None, priority: Optional[str] = "Medium",
+                    assigned_to_email: Optional[str] = None, project_name: Optional[str] = None, due_date: Optional[str] = None,
+                    organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Create a new task strictly scoped to the user's organization and team members."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        u_tbl = get_table_name(conn, "users")
-        t_tbl = get_table_name(conn, "tasks")
+        u_tbl = get_table_name(conn, "users", table_prefix)
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
+        p_tbl = get_table_name(conn, "projects", table_prefix)
+        c_tbl = get_table_name(conn, "organization_task_counters", table_prefix)
 
         cursor = conn.cursor(dictionary=True)
         assigned_user_id = user_id
-        assigned_user_name = "User"
+        assigned_user_name = "Self"
 
-        if assigned_to_email:
-            cursor.execute(f"SELECT id, name FROM `{u_tbl}` WHERE email LIKE %s OR name LIKE %s LIMIT 1", 
-                           (f"%{assigned_to_email}%", f"%{assigned_to_email}%"))
-            user_row = cursor.fetchone()
-            if user_row:
-                assigned_user_id = user_row["id"]
-                assigned_user_name = user_row["name"]
+        if assigned_to_email and str(assigned_to_email).strip():
+            user_row = find_org_member_by_query(conn, assigned_to_email, organization_id, table_prefix)
+            if not user_row:
+                org_members = fetch_org_members_internal(conn, organization_id, table_prefix)
+                member_names = ", ".join([m["name"] for m in org_members]) or "None"
+                return {
+                    "error": f"Team member '{assigned_to_email}' does not exist in this organization. Valid team members in this organization are: {member_names}."
+                }
+            assigned_user_id = user_row["id"]
+            assigned_user_name = user_row["name"]
+        else:
+            cursor.execute(f"SELECT name FROM `{u_tbl}` WHERE id = %s LIMIT 1", (user_id,))
+            self_row = cursor.fetchone()
+            if self_row and self_row.get("name"):
+                assigned_user_name = self_row["name"]
 
-        # Strict project resolution: If project_name is provided but doesn't exist, return explicit error
+        # Strict project resolution scoped by organization_id
         project_id = None
+        resolved_project_name = "Self Task"
         if project_name and str(project_name).strip():
-            project_id = resolve_project_id(conn, project_name)
+            project_id = resolve_project_id(conn, project_name, organization_id, table_prefix)
             if not project_id:
-                active_projs = fetch_active_projects_internal(conn)
+                active_projs = fetch_active_projects_internal(conn, organization_id, table_prefix)
                 p_names = [p["name"] for p in active_projs]
                 return {
-                    "error": f"Project '{project_name}' does not exist in database. Active available projects are: {', '.join(p_names) if p_names else 'Self Task'}. Please specify a valid active project or omit project_name."
+                    "error": f"Project '{project_name}' does not exist in this organization. Active available projects are: {', '.join(p_names) if p_names else 'Self Task'}. Please specify a valid active project or omit project_name."
                 }
+            cursor.execute(f"SELECT name FROM `{p_tbl}` WHERE id = %s AND organization_id = %s LIMIT 1", (project_id, organization_id))
+            p_row = cursor.fetchone()
+            if p_row and p_row.get("name"):
+                resolved_project_name = p_row["name"]
+        else:
+            cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE name = 'Self Task' AND organization_id = %s LIMIT 1", (organization_id,))
+            self_proj = cursor.fetchone()
+            if self_proj:
+                project_id = self_proj["id"]
 
         # Dynamic checks for column types in tasks table
         cursor.execute(f"SHOW COLUMNS FROM `{t_tbl}` LIKE 'priority'")
@@ -517,7 +675,9 @@ def create_new_task(title: str, user_id: int, description: Optional[str] = None,
         col_row_s = cursor.fetchone()
         is_int_status = col_row_s and "int" in str(col_row_s["Type"]).lower()
 
-        # Handle title truncation (400 chars limit)
+        cursor.execute(f"SHOW COLUMNS FROM `{t_tbl}` LIKE 'task_number'")
+        has_task_number = bool(cursor.fetchone())
+
         final_title = title
         final_description = description or title
         if len(title) > 400:
@@ -525,76 +685,114 @@ def create_new_task(title: str, user_id: int, description: Optional[str] = None,
             final_description = f"Full Title: {title}\n\n{final_description}"
 
         p_str = (priority or "Medium").strip()
-        p_map = {
-            'low': 'Low',
-            'medium': 'Medium',
-            'high': 'High',
-            'critical': 'Critical'
-        }
+        p_map = {'low': 'Low', 'medium': 'Medium', 'high': 'High', 'critical': 'Critical'}
         p_norm = p_map.get(p_str.lower(), 'Medium')
         p_num = PRIORITY_STR_TO_NUM.get(p_str.lower(), 1)
 
         p_val = p_num if is_int_priority else p_norm
         s_val = 0 if is_int_status else 'Pending'
+        is_self_task = 1 if str(assigned_user_id) == str(user_id) else 0
 
-        query = f"""INSERT INTO `{t_tbl}` (title, description, priority, priority_id, status, status_id, due_date, created_by, assigned_to, project_id)
-                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"""
-        
-        cursor.execute(query, (
-            final_title,
-            final_description,
-            p_val,
-            p_num,
-            s_val,
-            0,
-            due_date,
-            user_id,
-            str(assigned_user_id),
-            project_id
-        ))
+        next_task_number = 0
+        if has_task_number and table_exists(conn, c_tbl):
+            try:
+                cursor.execute(
+                    f"INSERT INTO `{c_tbl}` (organization_id, last_task_number) VALUES (%s, 0) ON DUPLICATE KEY UPDATE organization_id = organization_id",
+                    (organization_id,)
+                )
+                cursor.execute(
+                    f"SELECT last_task_number FROM `{c_tbl}` WHERE organization_id = %s FOR UPDATE",
+                    (organization_id,)
+                )
+                c_row = cursor.fetchone()
+                next_task_number = (int(c_row["last_task_number"]) if c_row else 0) + 1
+                cursor.execute(
+                    f"UPDATE `{c_tbl}` SET last_task_number = %s WHERE organization_id = %s",
+                    (next_task_number, organization_id)
+                )
+            except Exception as counter_err:
+                print("Counter update note:", counter_err)
+
+        if has_task_number:
+            query = f"""INSERT INTO `{t_tbl}` (organization_id, task_number, title, description, priority, priority_id, status, status_id, due_date, created_by, assigned_to, project_id, is_self_task)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"""
+            cursor.execute(query, (
+                organization_id,
+                next_task_number,
+                final_title,
+                final_description,
+                p_val,
+                p_num,
+                s_val,
+                0,
+                due_date,
+                user_id,
+                str(assigned_user_id),
+                project_id,
+                is_self_task
+            ))
+        else:
+            query = f"""INSERT INTO `{t_tbl}` (organization_id, title, description, priority, priority_id, status, status_id, due_date, created_by, assigned_to, project_id)
+                       VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"""
+            cursor.execute(query, (
+                organization_id,
+                final_title,
+                final_description,
+                p_val,
+                p_num,
+                s_val,
+                0,
+                due_date,
+                user_id,
+                str(assigned_user_id),
+                project_id
+            ))
         conn.commit()
 
         return {
             "success": True,
             "taskId": cursor.lastrowid,
-            "message": f"Task #{cursor.lastrowid} ('{title}') created successfully for {assigned_user_name}."
+            "project_name": resolved_project_name,
+            "assigned_to_name": assigned_user_name,
+            "organization_id": organization_id,
+            "message": f"Task #{cursor.lastrowid} ('{title}') created successfully for {assigned_user_name} in project '{resolved_project_name}'."
         }
     except Exception as e:
         return {"error": str(e)}
     finally:
         conn.close()
 
+
 @mcp.tool()
-def update_task_status(task_id: int, user_id: int, user_role: str = "user", status: str = "Completed") -> dict:
-    """Update status of a task by Task ID (Pending, In Progress, Completed, Cancelled). Only assigned team members or Admin can change task status."""
+def update_task_status(task_id: int, user_id: int, user_role: str = "user", status: str = "Completed",
+                       organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Update status of a task by Task ID strictly within the user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        t_tbl = get_table_name(conn, "tasks")
-        a_tbl = get_table_name(conn, "task_assignees")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
+        a_tbl = get_table_name(conn, "task_assignees", table_prefix)
 
         cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, title, created_by, assigned_to FROM `{t_tbl}` WHERE id = %s", (task_id,))
+        cursor.execute(f"SELECT id, title, created_by, assigned_to FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
         task = cursor.fetchone()
         if not task:
-            return {"error": f"Task ID {task_id} not found."}
+            return {"error": f"Task ID {task_id} not found in this organization."}
 
-        # Check assignee permissions matching taskController.js canView/status access control
         cursor.execute(f"SELECT user_id FROM `{a_tbl}` WHERE task_id = %s", (task_id,))
         ta_rows = cursor.fetchall()
         ta_user_ids = [r["user_id"] for r in ta_rows] if ta_rows else []
-        
+
         assigned_str_ids = [int(x.strip()) for x in str(task["assigned_to"] or "").split(",") if x.strip().isdigit()]
         all_assignee_ids = set(ta_user_ids + assigned_str_ids)
 
-        if user_role != "admin" and user_id not in all_assignee_ids:
+        if (user_role or "").lower().strip() != "admin" and user_id not in all_assignee_ids:
             return {
                 "error": f"Permission Denied: Only assigned team members or Admin can change status of Task #{task_id} ('{task['title']}'). As a Manager/Creator, you can reassign, edit details, delete, or comment on this task."
             }
 
-        # Dynamic checks for column types in tasks and task_assignees tables
         cursor.execute(f"SHOW COLUMNS FROM `{t_tbl}` LIKE 'status'")
         col_row_s = cursor.fetchone()
         is_int_status = col_row_s and "int" in str(col_row_s["Type"]).lower()
@@ -604,19 +802,13 @@ def update_task_status(task_id: int, user_id: int, user_role: str = "user", stat
         is_int_status_a = col_row_sa and "int" in str(col_row_sa["Type"]).lower()
 
         s_str = (status or "Completed").strip()
-        s_map = {
-            'pending': 'Pending',
-            'in progress': 'In Progress',
-            'completed': 'Completed',
-            'cancelled': 'Cancelled'
-        }
+        s_map = {'pending': 'Pending', 'in progress': 'In Progress', 'completed': 'Completed', 'cancelled': 'Cancelled'}
         s_norm = s_map.get(s_str.lower(), 'Completed')
         s_num = STATUS_STR_TO_NUM.get(s_str.lower(), 2)
 
         s_val = s_num if is_int_status else s_norm
         s_val_a = s_num if is_int_status_a else s_norm
 
-        # Update specific assignee in task_assignees junction table
         try:
             cursor.execute(f"""
                 INSERT INTO `{a_tbl}` (task_id, user_id, status, status_id, completed_at)
@@ -626,9 +818,10 @@ def update_task_status(task_id: int, user_id: int, user_role: str = "user", stat
         except Exception as e:
             print("task_assignees status update warning:", e)
 
-        # Update overall tasks table
-        cursor.execute(f"UPDATE `{t_tbl}` SET status = %s, status_id = %s, completed_at = CASE WHEN %s = 2 THEN NOW() ELSE NULL END, updated_by = %s WHERE id = %s", 
-                       (s_val, s_num, s_num, user_id, task_id))
+        cursor.execute(
+            f"UPDATE `{t_tbl}` SET status = %s, status_id = %s, completed_at = CASE WHEN %s = 2 THEN NOW() ELSE NULL END, updated_by = %s WHERE id = %s AND organization_id = %s",
+            (s_val, s_num, s_num, user_id, task_id, organization_id)
+        )
         conn.commit()
 
         return {
@@ -640,20 +833,23 @@ def update_task_status(task_id: int, user_id: int, user_role: str = "user", stat
     finally:
         conn.close()
 
+
 @mcp.tool()
-def update_task_details(task_id: int, title: Optional[str] = None, description: Optional[str] = None, priority: Optional[str] = None, due_date: Optional[str] = None, project_name: Optional[str] = None) -> dict:
-    """Update title, description, priority, due_date, or project_name of an existing task by Task ID."""
+def update_task_details(task_id: int, title: Optional[str] = None, description: Optional[str] = None,
+                        priority: Optional[str] = None, due_date: Optional[str] = None, project_name: Optional[str] = None,
+                        organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Update title, description, priority, due_date, or project_name of an existing task within the active organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        t_tbl = get_table_name(conn, "tasks")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
         cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, title FROM `{t_tbl}` WHERE id = %s", (task_id,))
+        cursor.execute(f"SELECT id, title FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
         task = cursor.fetchone()
         if not task:
-            return {"error": f"Task ID {task_id} not found."}
+            return {"error": f"Task ID {task_id} not found in this organization."}
 
         updates = []
         params = []
@@ -666,31 +862,30 @@ def update_task_details(task_id: int, title: Optional[str] = None, description: 
             params.append(description)
         if priority:
             p_num = PRIORITY_STR_TO_NUM.get(priority.lower(), 1)
+            cursor.execute(f"SHOW COLUMNS FROM `{t_tbl}` LIKE 'priority'")
+            col_row_p = cursor.fetchone()
+            is_int_priority = col_row_p and "int" in str(col_row_p["Type"]).lower()
+            p_map = {'low': 'Low', 'medium': 'Medium', 'high': 'High', 'critical': 'Critical'}
+            p_val = p_num if is_int_priority else p_map.get(priority.lower().strip(), 'Medium')
             updates.append("priority = %s, priority_id = %s")
-            params.extend([p_num, p_num])
+            params.extend([p_val, p_num])
         if due_date:
             updates.append("due_date = %s")
             params.append(due_date)
         if project_name:
-            p_tbl = get_table_name(conn, "projects")
-            cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE name LIKE %s LIMIT 1", (f"%{project_name}%",))
-            proj_row = cursor.fetchone()
-            if not proj_row:
-                words = [w.strip() for w in project_name.replace('-', ' ').replace('_', ' ').split() if len(w.strip()) >= 3]
-                for word in words:
-                    cursor.execute(f"SELECT id FROM `{p_tbl}` WHERE name LIKE %s AND name <> 'Self Task' LIMIT 1", (f"%{word}%",))
-                    proj_row = cursor.fetchone()
-                    if proj_row:
-                        break
-            if proj_row:
-                updates.append("project_id = %s")
-                params.append(proj_row["id"])
+            resolved_pid = resolve_project_id(conn, project_name, organization_id, table_prefix)
+            if not resolved_pid:
+                active_projs = fetch_active_projects_internal(conn, organization_id, table_prefix)
+                p_names = ", ".join([p["name"] for p in active_projs]) or "None"
+                return {"error": f"Project '{project_name}' not found in this organization. Active projects: {p_names}."}
+            updates.append("project_id = %s")
+            params.append(resolved_pid)
 
         if not updates:
             return {"message": "No fields specified for update."}
 
-        params.append(task_id)
-        query = f"UPDATE `{t_tbl}` SET {', '.join(updates)} WHERE id = %s"
+        params.extend([task_id, organization_id])
+        query = f"UPDATE `{t_tbl}` SET {', '.join(updates)} WHERE id = %s AND organization_id = %s"
         cursor.execute(query, tuple(params))
         conn.commit()
 
@@ -703,22 +898,23 @@ def update_task_details(task_id: int, title: Optional[str] = None, description: 
     finally:
         conn.close()
 
+
 @mcp.tool()
-def delete_task(task_id: int) -> dict:
-    """Delete a task permanently from the database by Task ID."""
+def delete_task(task_id: int, organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Delete a task permanently from the database strictly within the user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        t_tbl = get_table_name(conn, "tasks")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
         cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, title FROM `{t_tbl}` WHERE id = %s", (task_id,))
+        cursor.execute(f"SELECT id, title FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
         task = cursor.fetchone()
         if not task:
-            return {"error": f"Task ID {task_id} not found."}
+            return {"error": f"Task ID {task_id} not found in this organization."}
 
-        cursor.execute(f"DELETE FROM `{t_tbl}` WHERE id = %s", (task_id,))
+        cursor.execute(f"DELETE FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
         conn.commit()
         return {
             "success": True,
@@ -729,50 +925,54 @@ def delete_task(task_id: int) -> dict:
     finally:
         conn.close()
 
+
 @mcp.tool()
-def reassign_task(task_id: int, user_id: int, assigned_to_email: str) -> dict:
-    """Reassign or forward a task to another team member by employee email or name."""
+def reassign_task(task_id: int, user_id: int, assigned_to_email: str,
+                  organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Reassign or forward a task to another team member strictly within the same organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        u_tbl = get_table_name(conn, "users")
-        t_tbl = get_table_name(conn, "tasks")
-        a_tbl = get_table_name(conn, "task_assignees")
-        f_tbl = get_table_name(conn, "task_forward_logs")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
+        a_tbl = get_table_name(conn, "task_assignees", table_prefix)
+        f_tbl = get_table_name(conn, "task_forward_logs", table_prefix)
+
+        user_row = find_org_member_by_query(conn, assigned_to_email, organization_id, table_prefix)
+        if not user_row:
+            org_members = fetch_org_members_internal(conn, organization_id, table_prefix)
+            member_names = ", ".join([m["name"] for m in org_members]) or "None"
+            return {"error": f"User '{assigned_to_email}' not found in this organization. Valid team members: {member_names}."}
 
         cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, name FROM `{u_tbl}` WHERE email LIKE %s OR name LIKE %s LIMIT 1", 
-                       (f"%{assigned_to_email}%", f"%{assigned_to_email}%"))
-        user_row = cursor.fetchone()
-        if not user_row:
-            return {"error": f"User '{assigned_to_email}' not found."}
-
-        cursor.execute(f"SELECT id, title, assigned_to FROM `{t_tbl}` WHERE id = %s", (task_id,))
+        cursor.execute(f"SELECT id, title, assigned_to FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
         task = cursor.fetchone()
         if not task:
-            return {"error": f"Task ID {task_id} not found."}
+            return {"error": f"Task ID {task_id} not found in this organization."}
 
         target_id = user_row["id"]
 
-        # Insert forward log
         try:
-            cursor.execute(f"INSERT INTO `{f_tbl}` (task_id, from_user_id, to_user_id, reason) VALUES (%s, %s, %s, %s)",
-                           (task_id, user_id, target_id, 'Forwarded via AI Assistant'))
+            cursor.execute(
+                f"INSERT INTO `{f_tbl}` (task_id, from_user_id, to_user_id, reason) VALUES (%s, %s, %s, %s)",
+                (task_id, user_id, target_id, 'Forwarded via AI Assistant')
+            )
         except Exception as e:
             print("Forward log insert note:", e)
 
-        # Insert task assignee
         try:
-            cursor.execute(f"INSERT IGNORE INTO `{a_tbl}` (task_id, user_id, status) VALUES (%s, %s, %s)",
-                           (task_id, target_id, 'Pending'))
+            cursor.execute(
+                f"INSERT IGNORE INTO `{a_tbl}` (task_id, user_id, status) VALUES (%s, %s, %s)",
+                (task_id, target_id, 'Pending')
+            )
         except Exception as e:
             print("Task assignees insert note:", e)
 
-        # Update tasks table
-        cursor.execute(f"UPDATE `{t_tbl}` SET assigned_to = %s, is_forwarded = 1, updated_by = %s WHERE id = %s", 
-                       (str(target_id), user_id, task_id))
+        cursor.execute(
+            f"UPDATE `{t_tbl}` SET assigned_to = %s, is_forwarded = 1, updated_by = %s WHERE id = %s AND organization_id = %s",
+            (str(target_id), user_id, task_id, organization_id)
+        )
         conn.commit()
 
         return {
@@ -784,24 +984,25 @@ def reassign_task(task_id: int, user_id: int, assigned_to_email: str) -> dict:
     finally:
         conn.close()
 
+
 @mcp.tool()
-def add_comment_to_task(task_id: int, user_id: int, message: str) -> dict:
-    """Add a discussion comment or update note to a task by Task ID."""
+def add_comment_to_task(task_id: int, user_id: int, message: str,
+                        organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Add a discussion comment or update note to a task strictly within the user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        t_tbl = get_table_name(conn, "tasks")
-        c_tbl = get_table_name(conn, "comments")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
+        c_tbl = get_table_name(conn, "comments", table_prefix)
 
         cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, title FROM `{t_tbl}` WHERE id = %s", (task_id,))
+        cursor.execute(f"SELECT id, title FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
         task = cursor.fetchone()
         if not task:
-            return {"error": f"Task ID {task_id} not found."}
+            return {"error": f"Task ID {task_id} not found in this organization."}
 
-        # Create comments table if not existing
         cursor.execute(f"""
             CREATE TABLE IF NOT EXISTS `{c_tbl}` (
                 id INT AUTO_INCREMENT PRIMARY KEY,
@@ -824,40 +1025,39 @@ def add_comment_to_task(task_id: int, user_id: int, message: str) -> dict:
     finally:
         conn.close()
 
+
 @mcp.tool()
-def get_team_members() -> dict:
-    """Fetch active team members, employees, and managers with name, email, department, and designation for assigning tasks."""
+def get_team_members(organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Fetch active team members, employees, and managers strictly belonging to the logged-in user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
     try:
-        u_tbl = get_table_name(conn, "users")
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, name, email, role, department, designation FROM `{u_tbl}` WHERE active = 1 ORDER BY name")
-        members = cursor.fetchall()
-        return {"count": len(members), "team": members}
+        members = fetch_org_members_internal(conn, organization_id, table_prefix)
+        return {"count": len(members), "organization_id": organization_id, "members": members, "team": members}
     except Exception as e:
         return {"error": str(e)}
     finally:
         conn.close()
 
+
 @mcp.tool()
-def get_user_productivity_report(user_id: int) -> dict:
-    """Generate a productivity performance report (completed tasks, overdue count, score)."""
+def get_user_productivity_report(user_id: int, organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Generate a productivity performance report scoped to the user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        t_tbl = get_table_name(conn, "tasks")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
         cursor = conn.cursor(dictionary=True)
         cursor.execute(f"""
-            SELECT 
+            SELECT
                 COUNT(*) as total_assigned,
-                SUM(CASE WHEN status = 2 THEN 1 ELSE 0 END) as completed_count,
-                SUM(CASE WHEN status IN (0, 1, 4) AND due_date < CURDATE() THEN 1 ELSE 0 END) as overdue_count
-            FROM `{t_tbl}` WHERE FIND_IN_SET(%s, assigned_to) > 0
-        """, (str(user_id),))
+                SUM(CASE WHEN COALESCE(status_id, 0) = 2 OR LOWER(CAST(status AS CHAR)) IN ('2', 'completed') THEN 1 ELSE 0 END) as completed_count,
+                SUM(CASE WHEN due_date IS NOT NULL AND due_date < CURDATE() AND COALESCE(status_id, 0) NOT IN (2, 3) AND LOWER(CAST(status AS CHAR)) NOT IN ('2', '3', 'completed', 'cancelled') THEN 1 ELSE 0 END) as overdue_count
+            FROM `{t_tbl}` WHERE organization_id = %s AND FIND_IN_SET(%s, assigned_to) > 0
+        """, (organization_id, str(user_id)))
         stats = cursor.fetchone()
 
         total = stats["total_assigned"] or 0
@@ -881,25 +1081,28 @@ def get_user_productivity_report(user_id: int) -> dict:
     finally:
         conn.close()
 
+
 @mcp.tool()
-def get_overdue_tasks(user_id: int) -> dict:
-    """Fetch urgent overdue tasks assigned to or created for the user."""
+def get_overdue_tasks(user_id: int, organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Fetch urgent overdue tasks assigned to the user within their organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
-        t_tbl = get_table_name(conn, "tasks")
+        t_tbl = get_table_name(conn, "tasks", table_prefix)
         cursor = conn.cursor(dictionary=True)
         cursor.execute(f"""
             SELECT id, title, priority, due_date, status
-            FROM `{t_tbl}` 
-            WHERE FIND_IN_SET(%s, assigned_to) > 0 
-              AND due_date IS NOT NULL 
-              AND due_date < CURDATE() 
-              AND status NOT IN (2, 3)
+            FROM `{t_tbl}`
+            WHERE organization_id = %s
+              AND FIND_IN_SET(%s, assigned_to) > 0
+              AND due_date IS NOT NULL
+              AND due_date < CURDATE()
+              AND COALESCE(status_id, 0) NOT IN (2, 3)
+              AND LOWER(CAST(status AS CHAR)) NOT IN ('2', '3', 'completed', 'cancelled')
             ORDER BY due_date ASC
-        """, (str(user_id),))
+        """, (organization_id, str(user_id)))
         overdue_tasks = cursor.fetchall()
         for t in overdue_tasks:
             t["due_date"] = str(t["due_date"])
@@ -909,14 +1112,17 @@ def get_overdue_tasks(user_id: int) -> dict:
     finally:
         conn.close()
 
+
 # --- FASTAPI SERVER DEFINITION ---
 
 app = FastAPI(title="TaskManager Python FastMCP Server")
+
 
 class ToolCallRequest(BaseModel):
     tool_name: str
     args: Dict[str, Any]
     user: Dict[str, Any]
+
 
 TOOL_MAP = {
     "get_user_tasks": get_user_tasks,
@@ -929,17 +1135,23 @@ TOOL_MAP = {
     "add_comment_to_task": add_comment_to_task,
     "get_team_members": get_team_members,
     "get_active_projects": get_active_projects,
+    "create_new_project": create_new_project,
+    "get_project_health_report": get_project_health_report,
+    "get_delayed_projects": get_delayed_projects,
     "get_user_productivity_report": get_user_productivity_report,
     "get_overdue_tasks": get_overdue_tasks,
 }
+
 
 @app.get("/")
 def root():
     return {"status": "online", "service": "Python FastMCP Task Tool Server"}
 
+
 @app.get("/tools")
 def list_tools():
     return {"tools": list(TOOL_MAP.keys())}
+
 
 @app.get("/tools_schema")
 def get_tools_schema():
@@ -948,13 +1160,16 @@ def get_tools_schema():
         "functionDeclarations": [
             {
                 "name": "get_user_tasks",
-                "description": "Fetch tasks matching Dashboard UI tabs. Use task_type='todo' for To Do tab (tasks assigned to me). Use task_type='assigned_by_me' for Assigned tab (tasks created by me for other team members).",
+                "description": "Fetch tasks matching Dashboard UI tabs. Use task_type='todo' for To Do tab, 'assigned_by_me' for Assigned tab, or 'all'.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "status": {"type": "STRING", "description": "Filter by status: Pending, In Progress, Completed, Cancelled, or Overdue"},
                         "priority": {"type": "STRING", "description": "Filter by priority: Low, Medium, High, Critical"},
-                        "task_type": {"type": "STRING", "description": "Filter by Dashboard tab: 'todo' = To Do tab (tasks assigned to me), 'assigned_by_me' = Assigned tab (tasks I assigned to others)"}
+                        "task_type": {"type": "STRING", "description": "Filter by Dashboard tab: 'todo', 'assigned_by_me', or 'all'"},
+                        "start_date": {"type": "STRING", "description": "Optional start date YYYY-MM-DD"},
+                        "end_date": {"type": "STRING", "description": "Optional end date YYYY-MM-DD"},
+                        "date_field": {"type": "STRING", "description": "Date field to filter: 'created_at', 'due_date', or 'either'"}
                     }
                 }
             },
@@ -971,15 +1186,15 @@ def get_tools_schema():
             },
             {
                 "name": "create_new_task",
-                "description": "Create a new task in the database for a user and project.",
+                "description": "Create a new task in the database for a team member and project inside the current organization.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "title": {"type": "STRING", "description": "Title of the task"},
                         "description": {"type": "STRING", "description": "Detailed description of the task"},
                         "priority": {"type": "STRING", "description": "Priority: Low, Medium, High, Critical"},
-                        "assigned_to_email": {"type": "STRING", "description": "Email or name of employee to assign task to"},
-                        "project_name": {"type": "STRING", "description": "Name of the project"},
+                        "assigned_to_email": {"type": "STRING", "description": "Email or exact name of team member in this organization"},
+                        "project_name": {"type": "STRING", "description": "Name of an active project in this organization"},
                         "due_date": {"type": "STRING", "description": "Due date YYYY-MM-DD"}
                     },
                     "required": ["title"]
@@ -999,7 +1214,7 @@ def get_tools_schema():
             },
             {
                 "name": "update_task_details",
-                "description": "Update title, description, priority, or due_date of an existing task by Task ID.",
+                "description": "Update title, description, priority, due_date, or project_name of an existing task by Task ID.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
@@ -1007,7 +1222,8 @@ def get_tools_schema():
                         "title": {"type": "STRING", "description": "New title"},
                         "description": {"type": "STRING", "description": "New detailed description"},
                         "priority": {"type": "STRING", "description": "New priority: Low, Medium, High, Critical"},
-                        "due_date": {"type": "STRING", "description": "New due date YYYY-MM-DD"}
+                        "due_date": {"type": "STRING", "description": "New due date YYYY-MM-DD"},
+                        "project_name": {"type": "STRING", "description": "Optional active project name"}
                     },
                     "required": ["task_id"]
                 }
@@ -1025,12 +1241,12 @@ def get_tools_schema():
             },
             {
                 "name": "reassign_task",
-                "description": "Reassign a task to another team member by employee email or name.",
+                "description": "Reassign a task to another team member in the same organization by employee email or name.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "task_id": {"type": "NUMBER", "description": "ID of the task"},
-                        "assigned_to_email": {"type": "STRING", "description": "Email or name of employee to assign task to"}
+                        "assigned_to_email": {"type": "STRING", "description": "Email or name of employee in this organization"}
                     },
                     "required": ["task_id", "assigned_to_email"]
                 }
@@ -1049,7 +1265,43 @@ def get_tools_schema():
             },
             {
                 "name": "get_team_members",
-                "description": "Fetch list of active team members, employees, and managers for task assignment.",
+                "description": "Fetch list of active team members, employees, and managers strictly inside the current organization.",
+                "parameters": {"type": "OBJECT", "properties": {}}
+            },
+            {
+                "name": "get_active_projects",
+                "description": "Fetch list of active projects strictly inside the current organization.",
+                "parameters": {"type": "OBJECT", "properties": {}}
+            },
+            {
+                "name": "create_new_project",
+                "description": "Create a new project inside the current organization (Admin only).",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "name": {"type": "STRING", "description": "Project name"},
+                        "description": {"type": "STRING", "description": "Project description"},
+                        "start_date": {"type": "STRING", "description": "Start date YYYY-MM-DD"},
+                        "end_date": {"type": "STRING", "description": "End date YYYY-MM-DD"},
+                        "manager_name_or_email": {"type": "STRING", "description": "Manager name or email in this organization"}
+                    },
+                    "required": ["name"]
+                }
+            },
+            {
+                "name": "get_project_health_report",
+                "description": "Get completion percentage and progress health report for a project in this organization.",
+                "parameters": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "project_name": {"type": "STRING", "description": "Name of the project"}
+                    },
+                    "required": ["project_name"]
+                }
+            },
+            {
+                "name": "get_delayed_projects",
+                "description": "Fetch active projects in this organization that have overdue tasks or passed deadlines.",
                 "parameters": {"type": "OBJECT", "properties": {}}
             },
             {
@@ -1065,26 +1317,39 @@ def get_tools_schema():
         ]
     }
 
+
 @app.post("/call_tool")
 def execute_tool_endpoint(req: ToolCallRequest):
     tool_func = TOOL_MAP.get(req.tool_name)
     if not tool_func:
         raise HTTPException(status_code=404, detail=f"Tool '{req.tool_name}' not found.")
 
-    args = req.args or {}
+    args = dict(req.args or {})
     user = req.user or {}
+    tbl_prefix = sanitize_prefix(user.get("table_prefix"))
 
-    # Inject user context into tool function if required
-    if "user_id" in tool_func.__code__.co_varnames and "user_id" not in args:
-        args["user_id"] = user.get("id", 1)
-    if "user_role" in tool_func.__code__.co_varnames and "user_role" not in args:
+    conn = get_db_connection()
+    org_id = resolve_org_id(conn, user, tbl_prefix) if conn else int(user.get("organization_id") or 1)
+    if conn:
+        conn.close()
+
+    # Enforce trusted server-side tenant & user identity (prevent spoofing by model args)
+    varnames = tool_func.__code__.co_varnames
+    if "user_id" in varnames:
+        args["user_id"] = int(user.get("id", 1))
+    if "user_role" in varnames:
         args["user_role"] = user.get("role", "user")
+    if "organization_id" in varnames:
+        args["organization_id"] = org_id
+    if "table_prefix" in varnames:
+        args["table_prefix"] = tbl_prefix
 
     try:
         result = tool_func(**args)
         return {"success": True, "result": result}
     except Exception as e:
         return {"success": False, "error": str(e)}
+
 
 if __name__ == "__main__":
     import uvicorn

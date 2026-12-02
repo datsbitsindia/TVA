@@ -32,9 +32,11 @@ async function handleChatMessage(req, res) {
             });
         }
 
-        // Initialize session chat history if missing
-        if (!req.session.aiChatHistory) {
+        // Initialize or reset session chat history when active organization changes
+        const activeOrgId = Number(req.session.user.organization_id || 1);
+        if (!req.session.aiChatHistory || req.session.aiChatOrgId !== activeOrgId) {
             req.session.aiChatHistory = [];
+            req.session.aiChatOrgId = activeOrgId;
         }
 
         // Limit conversation history to last 15 messages to prevent overflow
@@ -71,6 +73,11 @@ async function getChatHistory(req, res) {
         if (!req.session || !req.session.user) {
             return res.status(401).json({ success: false, error: 'Unauthorized.' });
         }
+        const activeOrgId = Number(req.session.user.organization_id || 1);
+        if (req.session.aiChatOrgId && req.session.aiChatOrgId !== activeOrgId) {
+            req.session.aiChatHistory = [];
+            req.session.aiChatOrgId = activeOrgId;
+        }
         return res.json({
             success: true,
             history: req.session.aiChatHistory || []
@@ -96,20 +103,30 @@ async function handleVoiceMessage(req, res) {
         if (!req.session || !req.session.user) {
             return res.status(401).json({ success: false, error: 'Unauthorized.' });
         }
-        if (res.locals && res.locals.aiEnabled === false) {
+        const activeOrgId = Number(req.session.user.organization_id || 1);
+        const { db } = require('../database/init');
+        let isAiAllowed = (res.locals && typeof res.locals.aiEnabled !== 'undefined') ? res.locals.aiEnabled : null;
+        if (isAiAllowed === null) {
+            const org = await db.prepare("SELECT ai_enabled FROM organizations WHERE id=?").get(activeOrgId);
+            isAiAllowed = !!(org && org.ai_enabled);
+        }
+        if (!isAiAllowed) {
             return res.status(403).json({ success: false, error: 'Voice Assistant is available on Paid and Enterprise plans.' });
         }
         if (!req.file || !req.file.buffer) {
             return res.status(400).json({ success: false, error: 'Audio recording file is required.' });
         }
 
-        // Transcribe audio via Groq Whisper API (whisper-large-v3-turbo)
-        const transcribedText = await aiService.transcribeAudioWithGroq(req.file.buffer, req.file.originalname || 'speech.webm');
+        // Transcribe audio via Groq Whisper API (whisper-large-v3-turbo) scoped to current organization
+        const transcribedText = await aiService.transcribeAudioWithGroq(req.file.buffer, req.file.originalname || 'speech.webm', req.session.user);
         if (!transcribedText) {
             return res.status(500).json({ success: false, error: 'Failed to recognize speech. Please speak clearly and try again.' });
         }
 
-        if (!req.session.aiChatHistory) req.session.aiChatHistory = [];
+        if (!req.session.aiChatHistory || req.session.aiChatOrgId !== activeOrgId) {
+            req.session.aiChatHistory = [];
+            req.session.aiChatOrgId = activeOrgId;
+        }
         const historyContext = req.session.aiChatHistory.slice(-15);
 
         const result = await aiService.processUserMessage(req.session.user, transcribedText, historyContext);
@@ -141,8 +158,8 @@ async function handleAudioTranscription(req, res) {
             return res.status(400).json({ success: false, error: 'Audio recording file is required.' });
         }
 
-        // Transcribe audio via Groq Whisper API (whisper-large-v3-turbo)
-        const transcribedText = await aiService.transcribeAudioWithGroq(req.file.buffer, req.file.originalname || 'speech.webm');
+        // Transcribe audio via Groq Whisper API (whisper-large-v3-turbo) scoped to current organization
+        const transcribedText = await aiService.transcribeAudioWithGroq(req.file.buffer, req.file.originalname || 'speech.webm', req.session.user);
 
         return res.json({
             success: true,
