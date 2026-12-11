@@ -119,7 +119,7 @@ def resolve_org_id(conn, user: Dict[str, Any], table_prefix: Optional[str] = Non
 
 def resolve_user_dept_scope(conn, organization_id: int, requesting_user_id: Optional[int] = None,
                             requesting_user_role: Optional[str] = None, table_prefix: Optional[str] = None) -> Optional[set]:
-    """Return lowercase set of allowed departments if org is dept_restricted and user is not admin/all-access; None means unrestricted."""
+    """Return lowercase set of allowed departments based on org-level settings; None means unrestricted."""
     if not conn or not requesting_user_id:
         return None
     if (requesting_user_role or "").strip().lower() == "admin":
@@ -136,35 +136,36 @@ def resolve_user_dept_scope(conn, organization_id: int, requesting_user_id: Opti
             cursor.close()
             return None
 
-        cursor.execute(f"SELECT COALESCE(dept_restricted, 0) AS dept_restricted FROM `{o_tbl}` WHERE id = %s LIMIT 1", (organization_id,))
+        cursor.execute(f"SHOW COLUMNS FROM `{o_tbl}` LIKE 'org_dept_access_mode'")
+        has_org_mode = bool(cursor.fetchone())
+        extra_org_cols = ", COALESCE(org_dept_access_mode, CASE WHEN COALESCE(dept_restricted, 0) = 1 THEN 'own' ELSE 'all' END) AS org_dept_access_mode, org_allowed_departments" if has_org_mode else ""
+
+        cursor.execute(f"SELECT COALESCE(dept_restricted, 0) AS dept_restricted {extra_org_cols} FROM `{o_tbl}` WHERE id = %s LIMIT 1", (organization_id,))
         org_row = cursor.fetchone()
-        if not org_row or not int(org_row.get("dept_restricted") or 0):
+        if not org_row:
             cursor.close()
             return None
 
-        cursor.execute(f"SHOW COLUMNS FROM `{u_tbl}` LIKE 'dept_access_mode'")
-        has_access_cols = bool(cursor.fetchone())
-        select_extra = ", COALESCE(u.dept_access_mode, 'own') AS dept_access_mode, u.allowed_departments" if has_access_cols else ""
+        raw_mode = str(org_row.get("org_dept_access_mode") or ("own" if int(org_row.get("dept_restricted") or 0) else "all")).strip().lower()
+        mode = raw_mode if raw_mode in ("all", "own", "custom") else ("own" if int(org_row.get("dept_restricted") or 0) else "all")
+        if mode == "all":
+            cursor.close()
+            return None
+
         dept_join = f"LEFT JOIN `{d_tbl}` d ON d.id = u.department_id" if table_exists(conn, d_tbl) else ""
         dept_col = "COALESCE(NULLIF(d.name, ''), u.department, '') AS dept_name" if table_exists(conn, d_tbl) else "COALESCE(u.department, '') AS dept_name"
-
-        cursor.execute(f"SELECT {dept_col} {select_extra} FROM `{u_tbl}` u {dept_join} WHERE u.id = %s LIMIT 1", (int(requesting_user_id),))
+        cursor.execute(f"SELECT {dept_col} FROM `{u_tbl}` u {dept_join} WHERE u.id = %s LIMIT 1", (int(requesting_user_id),))
         u_row = cursor.fetchone()
         cursor.close()
-        if not u_row:
-            return None
-
-        mode = str(u_row.get("dept_access_mode") or "own").strip().lower()
-        if mode == "all":
-            return None
 
         allowed = set()
-        own_dept = str(u_row.get("dept_name") or "").strip().lower()
-        if own_dept:
-            allowed.add(own_dept)
+        if u_row:
+            own_dept = str(u_row.get("dept_name") or "").strip().lower()
+            if own_dept:
+                allowed.add(own_dept)
 
-        raw_extra = u_row.get("allowed_departments")
-        if raw_extra and (mode == "custom" or str(raw_extra).strip()):
+        raw_extra = org_row.get("org_allowed_departments")
+        if mode == "custom" and raw_extra and str(raw_extra).strip():
             extra_list = []
             raw_str = str(raw_extra).strip()
             if raw_str.startswith("["):

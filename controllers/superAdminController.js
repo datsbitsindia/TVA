@@ -153,6 +153,8 @@ async function dashboard(req, res) {
                 COALESCE(o.ai_enabled, 0) AS ai_enabled,
                 COALESCE(o.reports_enabled, 0) AS reports_enabled,
                 COALESCE(o.dept_restricted, 0) AS dept_restricted,
+                COALESCE(o.org_dept_access_mode, CASE WHEN COALESCE(o.dept_restricted, 0) = 1 THEN 'own' ELSE 'all' END) AS org_dept_access_mode,
+                o.org_allowed_departments,
                 o.plan_expires_at,
                 o.created_at,
                 (SELECT COUNT(*) FROM users u WHERE u.organization_id = o.id OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id = o.id)) AS user_count,
@@ -163,7 +165,10 @@ async function dashboard(req, res) {
             ORDER BY o.id ASC
         `).all();
 
-        // 3. Attach primary admin details for each organization
+        // 3. Attach primary admin details & department list for each organization
+        const masterDepts = await db.prepare('SELECT name FROM departments WHERE active=1 ORDER BY name ASC').all();
+        const masterDeptNames = (masterDepts || []).map(d => String(d.name || '').trim()).filter(Boolean);
+
         for (const org of orgs) {
             const admin = await db.prepare(`
                 SELECT id, name, email, phone 
@@ -174,6 +179,29 @@ async function dashboard(req, res) {
             `).get(org.id, org.id);
 
             org.admin = admin || { name: 'Not Assigned', email: '-', phone: '-' };
+            org.org_allowed_departments = departmentAccessService.parseAllowedDepartments(org.org_allowed_departments);
+
+            const orgDeptRows = await db.prepare(`
+                SELECT DISTINCT COALESCE(NULLIF(d.name, ''), u.department, '') AS dept_name
+                FROM users u
+                LEFT JOIN departments d ON d.id = u.department_id
+                WHERE u.active = 1 AND (u.organization_id = ? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id = ?))
+            `).all(org.id, org.id);
+
+            const dSet = new Set();
+            const orgDepts = [];
+            const addDept = (val) => {
+                const c = String(val || '').trim();
+                if (c && !dSet.has(c.toLowerCase())) {
+                    dSet.add(c.toLowerCase());
+                    orgDepts.push(c);
+                }
+            };
+            (orgDeptRows || []).forEach(r => addDept(r.dept_name));
+            org.org_allowed_departments.forEach(addDept);
+            masterDeptNames.forEach(addDept);
+            orgDepts.sort((a, b) => a.localeCompare(b));
+            org.departments = orgDepts;
         }
 
         res.render('superadmin/dashboard', {
@@ -309,8 +337,6 @@ async function getOrgUsers(req, res) {
                 u.phone, 
                 COALESCE(NULLIF(d.name, ''), u.department, 'General') AS department, 
                 u.designation, 
-                COALESCE(u.dept_access_mode, 'own') AS dept_access_mode,
-                u.allowed_departments,
                 u.active, 
                 u.created_at
             FROM users u
@@ -336,11 +362,7 @@ async function getOrgUsers(req, res) {
             }
         };
         (masterDepts || []).forEach(d => pushDept(d.name));
-        (users || []).forEach(u => {
-            pushDept(u.department);
-            u.allowed_departments = departmentAccessService.parseAllowedDepartments(u.allowed_departments);
-            u.allowed_departments.forEach(pushDept);
-        });
+        (users || []).forEach(u => pushDept(u.department));
         departments.sort((a, b) => a.localeCompare(b));
 
         return res.json({ success: true, organization: org, users, departments });
@@ -357,7 +379,7 @@ async function getOrgUsers(req, res) {
 async function addOrgUser(req, res) {
     try {
         const orgId = Number(req.params.id);
-        const { name, email, password, role, department, designation, phone, dept_access_mode, allowed_departments } = req.body;
+        const { name, email, password, role, department, designation, phone } = req.body;
 
         if (!orgId) return res.status(400).json({ success: false, message: 'Invalid organization ID.' });
         if (!name || !name.trim()) return res.status(400).json({ success: false, message: 'Name is required.' });
@@ -381,16 +403,12 @@ async function addOrgUser(req, res) {
         const desigId = desigObj ? desigObj.id : null;
         const desigName = desigObj ? desigObj.name : cleanDesig;
 
-        const accessMode = ['own', 'custom', 'all'].includes(dept_access_mode) ? dept_access_mode : 'own';
-        const allowedList = accessMode === 'custom' ? departmentAccessService.parseAllowedDepartments(allowed_departments) : [];
-        const allowedJson = allowedList.length ? JSON.stringify(allowedList) : null;
-
         const passwordHash = await bcrypt.hash(password.trim(), 12);
         const pool = getPool();
 
         const result = await db.prepare(`
-            INSERT INTO users (role, name, email, password, phone, department, designation, department_id, designation_id, organization_id, created_by, active, dept_access_mode, allowed_departments)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+            INSERT INTO users (role, name, email, password, phone, department, designation, department_id, designation_id, organization_id, created_by, active)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)
         `).run(
             validRole,
             name.trim(),
@@ -401,9 +419,7 @@ async function addOrgUser(req, res) {
             desigName,
             deptId,
             desigId,
-            orgId,
-            accessMode,
-            allowedJson
+            orgId
         );
 
         const userId = result.lastInsertRowid;
@@ -527,7 +543,7 @@ async function switchOrg(req, res) {
 async function updateOrgPlan(req, res) {
     try {
         const orgId = Number(req.params.id);
-        const { plan, max_users, ai_enabled, reports_enabled, dept_restricted, plan_expires_at } = req.body;
+        const { plan, max_users, ai_enabled, reports_enabled, org_dept_access_mode, org_allowed_departments, dept_restricted, plan_expires_at } = req.body;
         if (!orgId) return res.status(400).json({ success: false, message: 'Invalid organization ID.' });
 
         const validPlan = ['free', 'pro', 'paid', 'enterprise'].includes(plan) ? plan : 'free';
@@ -535,68 +551,31 @@ async function updateOrgPlan(req, res) {
         const maxUsersNum = Math.max(1, parseInt(max_users, 10) || defaultUsers);
         const aiEnabledVal = (ai_enabled === true || ai_enabled === 1 || ai_enabled === '1' || ai_enabled === 'true') ? 1 : 0;
         const reportsEnabledVal = (reports_enabled === true || reports_enabled === 1 || reports_enabled === '1' || reports_enabled === 'true') ? 1 : 0;
-        const deptRestrictedVal = (dept_restricted === true || dept_restricted === 1 || dept_restricted === '1' || dept_restricted === 'true') ? 1 : 0;
+
+        let orgDeptMode = String(org_dept_access_mode || '').trim().toLowerCase();
+        if (!['all', 'own', 'custom'].includes(orgDeptMode)) {
+            orgDeptMode = (dept_restricted === true || dept_restricted === 1 || dept_restricted === '1' || dept_restricted === 'true') ? 'own' : 'all';
+        }
+        const deptRestrictedVal = orgDeptMode === 'all' ? 0 : 1;
+        const allowedList = orgDeptMode === 'custom'
+            ? departmentAccessService.parseAllowedDepartments(org_allowed_departments)
+            : [];
+        const allowedJson = allowedList.length ? JSON.stringify(allowedList) : null;
         const expiresAt = plan_expires_at && plan_expires_at.trim() ? plan_expires_at.trim() : null;
 
         await db.prepare(`
             UPDATE organizations 
-            SET plan = ?, max_users = ?, ai_enabled = ?, reports_enabled = ?, dept_restricted = ?, plan_expires_at = ?
+            SET plan = ?, max_users = ?, ai_enabled = ?, reports_enabled = ?, dept_restricted = ?, org_dept_access_mode = ?, org_allowed_departments = ?, plan_expires_at = ?
             WHERE id = ?
-        `).run(validPlan, maxUsersNum, aiEnabledVal, reportsEnabledVal, deptRestrictedVal, expiresAt, orgId);
+        `).run(validPlan, maxUsersNum, aiEnabledVal, reportsEnabledVal, deptRestrictedVal, orgDeptMode, allowedJson, expiresAt, orgId);
 
+        const deptLabel = orgDeptMode === 'all' ? 'All Employees' : (orgDeptMode === 'custom' ? `Multi-Dept (${allowedList.join(', ') || 'Own'})` : 'Own Dept Only');
         return res.json({
             success: true,
-            message: `Settings updated (${validPlan.toUpperCase()}, Max: ${maxUsersNum} users, AI: ${aiEnabledVal ? 'ON' : 'OFF'}, Reports: ${reportsEnabledVal ? 'ON' : 'OFF'}, Dept Filter: ${deptRestrictedVal ? 'ON' : 'OFF'}).`
+            message: `Settings updated (${validPlan.toUpperCase()}, Max: ${maxUsersNum} users, AI: ${aiEnabledVal ? 'ON' : 'OFF'}, Reports: ${reportsEnabledVal ? 'ON' : 'OFF'}, Task List: ${deptLabel}).`
         });
     } catch (err) {
         console.error('Update Org Plan Error:', err);
-        return res.status(500).json({ success: false, message: err.message });
-    }
-}
-
-/**
- * POST /superadmin/api/users/:id/department-access
- * Update a user's primary department & assignee visibility permissions
- */
-async function updateUserDepartmentAccess(req, res) {
-    try {
-        const userId = Number(req.params.id);
-        if (!userId) return res.status(400).json({ success: false, message: 'Invalid user ID.' });
-
-        const existingUser = await db.prepare('SELECT id, name, role, organization_id FROM users WHERE id = ? LIMIT 1').get(userId);
-        if (!existingUser) return res.status(404).json({ success: false, message: 'User not found.' });
-
-        const cleanDept = String(req.body.department || '').trim();
-        if (!cleanDept) {
-            return res.status(400).json({ success: false, message: 'Primary Department is required.' });
-        }
-
-        const rawMode = String(req.body.dept_access_mode || 'own').trim().toLowerCase();
-        const accessMode = ['own', 'custom', 'all'].includes(rawMode) ? rawMode : 'own';
-        const allowedList = accessMode === 'custom'
-            ? departmentAccessService.parseAllowedDepartments(req.body.allowed_departments)
-            : [];
-        const allowedJson = allowedList.length ? JSON.stringify(allowedList) : null;
-
-        const deptObj = await masterService.findOrCreateDepartment(cleanDept);
-        const deptId = deptObj ? deptObj.id : null;
-        const deptName = deptObj ? deptObj.name : cleanDept;
-
-        await db.prepare(`
-            UPDATE users
-            SET department = ?, department_id = ?, dept_access_mode = ?, allowed_departments = ?
-            WHERE id = ?
-        `).run(deptName, deptId, accessMode, allowedJson, userId);
-
-        return res.json({
-            success: true,
-            message: `Department access updated for ${existingUser.name}.`,
-            department: deptName,
-            dept_access_mode: accessMode,
-            allowed_departments: allowedList
-        });
-    } catch (err) {
-        console.error('Update User Department Access Error:', err);
         return res.status(500).json({ success: false, message: err.message });
     }
 }
@@ -612,7 +591,6 @@ module.exports = {
     updateOrgPlan,
     getOrgUsers,
     addOrgUser,
-    updateUserDepartmentAccess,
     resetUserPassword,
     toggleUserActive,
     switchOrg

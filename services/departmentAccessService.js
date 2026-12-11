@@ -37,10 +37,12 @@ function parseAllowedDepartments(rawVal) {
 }
 
 /**
- * Resolve department visibility rules for the logged-in user inside an organization.
- * - If org.dept_restricted is 0/false OR user.role === 'admin' => full org visibility.
- * - If user.dept_access_mode === 'all' => full org visibility (Super Admin override).
- * - Otherwise returns allowedSet containing user's own department + any granted extra departments.
+ * Resolve organization-level department visibility rules for the logged-in user.
+ * - If user.role === 'admin' => always full org visibility.
+ * - Reads org_dept_access_mode ('all' | 'own' | 'custom') + org_allowed_departments from organizations.
+ * - 'all': all org employees visible.
+ * - 'own': only user's own department visible.
+ * - 'custom': user's own department + org-wide selected multiple departments visible.
  */
 async function getUserDepartmentScope(orgId, sessionUser) {
     const activeOrgId = Number(orgId || (sessionUser && sessionUser.organization_id) || 1);
@@ -57,8 +59,29 @@ async function getUserDepartmentScope(orgId, sessionUser) {
     }
 
     try {
-        const orgRow = await db.prepare('SELECT COALESCE(dept_restricted, 0) AS dept_restricted FROM organizations WHERE id = ? LIMIT 1').get(activeOrgId);
-        if (!orgRow || !Number(orgRow.dept_restricted)) {
+        const orgRow = await db.prepare(`
+            SELECT COALESCE(dept_restricted, 0) AS dept_restricted,
+                   COALESCE(org_dept_access_mode, CASE WHEN COALESCE(dept_restricted, 0) = 1 THEN 'own' ELSE 'all' END) AS org_dept_access_mode,
+                   org_allowed_departments
+            FROM organizations
+            WHERE id = ?
+            LIMIT 1
+        `).get(activeOrgId);
+
+        if (!orgRow) {
+            return {
+                restricted: false,
+                mode: 'all',
+                userDepartment: '',
+                allowedDepartments: [],
+                allowedSet: null
+            };
+        }
+
+        const rawMode = String(orgRow.org_dept_access_mode || (orgRow.dept_restricted ? 'own' : 'all')).trim().toLowerCase();
+        const mode = ['all', 'own', 'custom'].includes(rawMode) ? rawMode : (orgRow.dept_restricted ? 'own' : 'all');
+
+        if (mode === 'all') {
             return {
                 restricted: false,
                 mode: 'all',
@@ -70,38 +93,17 @@ async function getUserDepartmentScope(orgId, sessionUser) {
 
         const userId = Number(sessionUser && sessionUser.id);
         let userDept = '';
-        let accessMode = 'own';
-        let extraDepts = [];
-
         if (userId) {
             const uRow = await db.prepare(`
-                SELECT COALESCE(NULLIF(d.name, ''), u.department, '') AS dept_name,
-                       COALESCE(u.dept_access_mode, 'own') AS dept_access_mode,
-                       u.allowed_departments
+                SELECT COALESCE(NULLIF(d.name, ''), u.department, '') AS dept_name
                 FROM users u
                 LEFT JOIN departments d ON d.id = u.department_id
                 WHERE u.id = ?
                 LIMIT 1
             `).get(userId);
-
-            if (uRow) {
-                userDept = String(uRow.dept_name || '').trim();
-                const rawMode = String(uRow.dept_access_mode || 'own').trim().toLowerCase();
-                if (rawMode === 'all' || rawMode === 'custom' || rawMode === 'own') {
-                    accessMode = rawMode;
-                }
-                extraDepts = parseAllowedDepartments(uRow.allowed_departments);
+            if (uRow && uRow.dept_name) {
+                userDept = String(uRow.dept_name).trim();
             }
-        }
-
-        if (accessMode === 'all') {
-            return {
-                restricted: false,
-                mode: 'all',
-                userDepartment: userDept,
-                allowedDepartments: [],
-                allowedSet: null
-            };
         }
 
         const combined = [];
@@ -110,8 +112,10 @@ async function getUserDepartmentScope(orgId, sessionUser) {
             seen.add(userDept.toLowerCase());
             combined.push(userDept);
         }
-        if (accessMode === 'custom' || extraDepts.length > 0) {
-            for (const d of extraDepts) {
+
+        if (mode === 'custom') {
+            const orgAllowed = parseAllowedDepartments(orgRow.org_allowed_departments);
+            for (const d of orgAllowed) {
                 const k = d.toLowerCase();
                 if (!seen.has(k)) {
                     seen.add(k);
@@ -122,7 +126,7 @@ async function getUserDepartmentScope(orgId, sessionUser) {
 
         return {
             restricted: true,
-            mode: accessMode,
+            mode,
             userDepartment: userDept,
             allowedDepartments: combined,
             allowedSet: seen

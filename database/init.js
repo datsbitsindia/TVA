@@ -99,6 +99,8 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
     try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN reports_enabled BOOLEAN DEFAULT FALSE`); } catch(e) {}
     try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN plan_expires_at DATE NULL`); } catch(e) {}
     try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN dept_restricted TINYINT(1) NOT NULL DEFAULT 0`); } catch(e) {}
+    try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN org_dept_access_mode VARCHAR(20) NOT NULL DEFAULT 'all'`); } catch(e) {}
+    try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN org_allowed_departments TEXT NULL`); } catch(e) {}
     try { await pool.query(`UPDATE ${prefix}organizations SET plan = 'enterprise', max_users = 100, ai_enabled = TRUE, reports_enabled = TRUE WHERE id = 1 AND (plan IS NULL OR plan = 'free')`); } catch(e) {}
 
     // --- Projects audit trigger ---
@@ -390,6 +392,11 @@ async function migrateMultiOrg() {
 
         // Department restriction & required department column migration
         await addColumn(`${prefix}organizations`, 'dept_restricted', 'TINYINT(1) NOT NULL DEFAULT 0');
+        await addColumn(`${prefix}organizations`, 'org_dept_access_mode', "VARCHAR(20) NOT NULL DEFAULT 'all'");
+        await addColumn(`${prefix}organizations`, 'org_allowed_departments', 'TEXT NULL');
+        try {
+            await pool.query(`UPDATE ${prefix}organizations SET org_dept_access_mode = 'own' WHERE dept_restricted = 1 AND (org_dept_access_mode IS NULL OR org_dept_access_mode = '' OR org_dept_access_mode = 'all')`);
+        } catch (syncErr) {}
         await addColumn(`${prefix}users`, 'dept_access_mode', "VARCHAR(20) NOT NULL DEFAULT 'own'");
         await addColumn(`${prefix}users`, 'allowed_departments', 'TEXT NULL');
         try {

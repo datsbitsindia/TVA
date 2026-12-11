@@ -19,7 +19,6 @@ router.get('/api/organizations/:id/users', ctrl.requireSuperAdmin, ctrl.getOrgUs
 router.post('/api/organizations/:id/users', ctrl.requireSuperAdmin, ctrl.addOrgUser);
 
 // User Management APIs
-router.post('/api/users/:id/department-access', ctrl.requireSuperAdmin, ctrl.updateUserDepartmentAccess);
 router.post('/api/users/:id/reset-password', ctrl.requireSuperAdmin, ctrl.resetUserPassword);
 router.post('/api/users/:id/toggle', ctrl.requireSuperAdmin, ctrl.toggleUserActive);
 
