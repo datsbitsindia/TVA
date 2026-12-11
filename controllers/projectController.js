@@ -83,7 +83,7 @@ exports.list = async (req, res) => {
         return new Date(b.created_at || 0) - new Date(a.created_at || 0);
     });
 
-    const managers = u.role === 'admin' ? await db.prepare("SELECT id, name, designation FROM users WHERE role='manager' AND active=1 AND (organization_id=? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY name").all(orgId, orgId) : [];
+    const managers = u.role === 'admin' ? await db.prepare("SELECT u.id, u.name, u.email, COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation, u.role FROM users u LEFT JOIN designations des ON des.id = u.designation_id WHERE u.role='manager' AND u.active=1 AND (u.organization_id=? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY u.name").all(orgId, orgId) : [];
     res.render('projects', {
         projects,
         managers,

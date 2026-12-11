@@ -37,25 +37,29 @@ exports.save = async (req, res) => {
     let { designation = '' } = req.body;
     const cleanName = name.trim();
     const cleanEmail = email.trim().toLowerCase();
+    const cleanDept = String(department || '').trim();
     const creatorRole = req.session.user.role;
     const orgId = req.session.user.organization_id || 1;
+    const isJsonReq = !!(req.xhr || (req.headers && req.headers.accept && req.headers.accept.includes('json')) || (req.get && req.get('accept') && req.get('accept').includes('json')) || (req.headers && req.headers['x-requested-with'] === 'XMLHttpRequest'));
 
     let targetRole = (role.toLowerCase() === 'manager' && creatorRole === 'admin') ? 'manager' : 'employee';
     if (!designation.trim()) {
         designation = targetRole === 'manager' ? 'Manager' : 'Employee';
     }
 
-    if (!cleanName || !cleanEmail) {
-        return res.status(400).render('error', { message: 'Name and email are required fields.' });
+    if (!cleanName || !cleanEmail || !cleanDept) {
+        const msg = 'Name, Email, and Department are required fields.';
+        if (isJsonReq) return res.status(400).json({ success: false, message: msg });
+        return res.status(400).render('error', { message: msg });
     }
 
     try {
-        const deptObj = await masterService.findOrCreateDepartment(department);
+        const deptObj = await masterService.findOrCreateDepartment(cleanDept);
         const desigObj = await masterService.findOrCreateDesignation(designation);
 
         const deptId = deptObj ? deptObj.id : null;
         const desigId = desigObj ? desigObj.id : null;
-        const deptName = deptObj ? deptObj.name : department;
+        const deptName = deptObj ? deptObj.name : cleanDept;
         const desigName = desigObj ? desigObj.name : designation;
 
         // Check unique name within this organization
@@ -75,8 +79,6 @@ exports.save = async (req, res) => {
         const emailDuplicate = id
             ? await db.prepare("SELECT id, name, email, role FROM users WHERE LOWER(TRIM(email)) = LOWER(?) AND organization_id = ? AND id <> ?").get(cleanEmail, orgId, id)
             : await db.prepare("SELECT id, name, email, role FROM users WHERE LOWER(TRIM(email)) = LOWER(?) AND organization_id = ?").get(cleanEmail, orgId);
-
-        const isJsonReq = !!(req.xhr || (req.headers && req.headers.accept && req.headers.accept.includes('json')) || (req.get && req.get('accept') && req.get('accept').includes('json')) || (req.headers && req.headers['x-requested-with'] === 'XMLHttpRequest'));
 
         if (id) {
             if (emailDuplicate) {

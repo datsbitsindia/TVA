@@ -722,10 +722,14 @@
                                             <% } else { %>
                                                 <span class="badge" style="background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; font-weight:700;"><i class="fa-solid fa-leaf" style="font-size:10px;"></i> Free (<%= org.max_users %>)</span>
                                             <% } %>
-                                            <div style="display:flex; gap:6px; font-size:11px; margin-top:2px;">
+                                            <div style="display:flex; gap:6px; font-size:11px; margin-top:2px; flex-wrap:wrap;">
                                                 <span style="color:<%= org.ai_enabled ? '#16a34a' : '#94a3b8' %>; font-weight:600;"><i class="fa-solid fa-robot"></i> <%= org.ai_enabled ? 'AI ON' : 'AI OFF' %></span>
                                                 <span style="color:#cbd5e1;">•</span>
                                                 <span style="color:<%= org.reports_enabled ? '#16a34a' : '#94a3b8' %>; font-weight:600;"><i class="fa-solid fa-file-excel"></i> <%= org.reports_enabled ? 'Reports ON' : 'Reports OFF' %></span>
+                                                <span style="color:#cbd5e1;">•</span>
+                                                <span style="color:<%= org.dept_restricted ? '#4f46e5' : '#94a3b8' %>; font-weight:600;" title="<%= org.dept_restricted ? 'Employees & Managers see same/allowed departments in task lists' : 'Everyone sees all org employees in task lists' %>">
+                                                    <i class="fa-solid fa-building-shield"></i> <%= org.dept_restricted ? 'Dept Filter ON' : 'All Depts' %>
+                                                </span>
                                             </div>
                                         </div>
                                     </td>
@@ -741,7 +745,7 @@
                                             <a href="/superadmin/switch-org/<%= org.id %>" class="sa-act-btn enter" title="Impersonate and enter this organization workspace">
                                                 <i class="fa-solid fa-arrow-right-to-bracket"></i> Enter
                                             </a>
-                                            <button type="button" class="sa-act-btn" data-id="<%= org.id %>" data-name="<%= org.name %>" data-plan="<%= org.plan %>" data-max-users="<%= org.max_users %>" data-ai="<%= org.ai_enabled ? 1 : 0 %>" data-reports="<%= org.reports_enabled ? 1 : 0 %>" data-expires="<%= org.plan_expires_at || '' %>" onclick="openPlanModal(this.dataset.id, this.dataset.name, this.dataset.plan, parseInt(this.dataset.maxUsers), parseInt(this.dataset.ai), parseInt(this.dataset.reports), this.dataset.expires)" title="Edit Subscription Plan & Limits">
+                                            <button type="button" class="sa-act-btn" data-id="<%= org.id %>" data-name="<%= org.name %>" data-plan="<%= org.plan %>" data-max-users="<%= org.max_users %>" data-ai="<%= org.ai_enabled ? 1 : 0 %>" data-reports="<%= org.reports_enabled ? 1 : 0 %>" data-dept-restricted="<%= org.dept_restricted ? 1 : 0 %>" data-expires="<%= org.plan_expires_at || '' %>" onclick="openPlanModal(this.dataset.id, this.dataset.name, this.dataset.plan, parseInt(this.dataset.maxUsers), parseInt(this.dataset.ai), parseInt(this.dataset.reports), parseInt(this.dataset.deptRestricted), this.dataset.expires)" title="Edit Subscription Plan, Limits &amp; Department Visibility">
                                                 <i class="fa-solid fa-crown" style="color: #f59e0b;"></i> Plan
                                             </button>
                                             <button type="button" class="sa-act-btn" onclick="openOrgUsersModal(<%= org.id %>, '<%= org.name %>')" title="Manage users">
@@ -891,6 +895,14 @@
                             <input type="checkbox" id="plan-reports-enabled" style="width: 18px; height: 18px; accent-color: #2563eb;">
                             <span><i class="fa-solid fa-file-excel" style="color: #16a34a;"></i> Enable Excel Reports Export</span>
                         </label>
+
+                        <label style="display: flex; align-items: flex-start; gap: 10px; cursor: pointer; font-size: 13.5px; font-weight: 600; color: #1e293b; padding-top: 8px; border-top: 1px dashed #cbd5e1;">
+                            <input type="checkbox" id="plan-dept-restricted" style="width: 18px; height: 18px; accent-color: #4f46e5; margin-top: 2px;">
+                            <span>
+                                <i class="fa-solid fa-building-shield" style="color: #4f46e5;"></i> Restrict Task Assignee List by Department
+                                <small style="display:block; font-weight:400; font-size:11.5px; color:#64748b; margin-top:2px;">Employees &amp; Managers only see members from their own or Super Admin-granted departments in Task/AI lists. Admins always see all.</small>
+                            </span>
+                        </label>
                     </div>
 
                     <div class="form-group" style="margin-top: 14px;">
@@ -949,6 +961,24 @@
                             </select>
                         </div>
                     </div>
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label class="form-label">Department *</label>
+                            <input type="text" id="new-user-dept" list="sa-org-dept-datalist" class="form-control" placeholder="e.g. Marketing, Sales, IT" required>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">Designation</label>
+                            <input type="text" id="new-user-desig" class="form-control" placeholder="e.g. Developer, Lead">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label class="form-label">Task List Visibility Access</label>
+                        <select id="new-user-dept-access" class="form-control">
+                            <option value="own">Own Department Only (when org filter ON)</option>
+                            <option value="all">All Organization Employees (Full Access)</option>
+                        </select>
+                    </div>
+                    <datalist id="sa-org-dept-datalist"></datalist>
                     <div style="display: flex; justify-content: flex-end; gap: 8px;">
                         <button type="button" class="btn btn-outline btn-sm" onclick="toggleAddUserForm()">Cancel</button>
                         <button type="submit" class="btn btn-primary btn-sm"><i class="fa-solid fa-check"></i> Save User</button>
@@ -960,9 +990,9 @@
                     <table class="sa-table">
                         <thead>
                             <tr>
-                                <th>Name & Email</th>
+                                <th>Name &amp; Email</th>
                                 <th>Role</th>
-                                <th>Department</th>
+                                <th>Department &amp; List Access</th>
                                 <th>Status</th>
                                 <th style="text-align: right;">Action</th>
                             </tr>
@@ -979,6 +1009,53 @@
         </div>
     </div>
 
+    <!-- Modal 4: User Department & Multi-Department Visibility Access -->
+    <div id="modal-user-dept-access" class="sa-modal-overlay" style="z-index: 1060;">
+        <div class="sa-modal">
+            <div class="sa-modal-header">
+                <h3><i class="fa-solid fa-building-shield" style="color: #4f46e5;"></i> Department Visibility Access</h3>
+                <button type="button" class="sa-modal-close" onclick="closeModal('modal-user-dept-access')"><i class="fa-solid fa-xmark"></i></button>
+            </div>
+            <form id="user-dept-access-form" onsubmit="handleSaveDeptAccess(event)">
+                <input type="hidden" id="dept-access-user-id">
+                <div class="sa-modal-body">
+                    <div style="background: #f8fafc; padding: 12px; border-radius: 8px; border: 1px solid #e2e8f0; margin-bottom: 14px;">
+                        <span style="font-size: 12px; color: var(--text-muted);">Member:</span>
+                        <div id="dept-access-user-name" style="font-size: 15px; font-weight: 700; color: #0f172a;"></div>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Primary Department *</label>
+                        <input type="text" id="dept-access-primary" list="sa-org-dept-datalist" class="form-control" placeholder="e.g. Marketing, IT, Sales" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label class="form-label">Task Assignee List Access Mode *</label>
+                        <select id="dept-access-mode" class="form-control" onchange="onDeptAccessModeChange()">
+                            <option value="own">Own Department Only (matches user's primary department)</option>
+                            <option value="custom">Multiple Selected Departments (own + selected extra departments)</option>
+                            <option value="all">All Organization Employees (full access across every department)</option>
+                        </select>
+                        <small style="color: var(--text-muted); font-size: 11.5px; display:block; margin-top:4px;">Applies whenever Organization &ldquo;Restrict Task Assignee List by Department&rdquo; is enabled.</small>
+                    </div>
+
+                    <div id="dept-access-multi-box" style="display: none; margin-top: 12px; padding: 12px; background: #f8fafc; border-radius: 10px; border: 1px solid #e2e8f0;">
+                        <label class="form-label" style="margin-bottom: 8px; display:block;">Select Allowed Departments</label>
+                        <div id="dept-checkbox-grid" style="display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); gap: 8px; max-height: 170px; overflow-y: auto;"></div>
+                        <div style="display: flex; gap: 8px; margin-top: 10px;">
+                            <input type="text" id="dept-custom-add-input" class="form-control" placeholder="Add another dept name..." style="flex:1;">
+                            <button type="button" class="btn btn-outline btn-sm" onclick="addCustomDeptCheckbox()"><i class="fa-solid fa-plus"></i> Add</button>
+                        </div>
+                    </div>
+                </div>
+                <div class="sa-modal-footer">
+                    <button type="button" class="btn btn-outline" onclick="closeModal('modal-user-dept-access')">Cancel</button>
+                    <button type="submit" id="btn-save-dept-access" class="btn btn-primary"><i class="fa-solid fa-check"></i> Save Dept Access</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
     <!-- Toast Notification -->
     <div id="sa-toast" class="sa-toast">
         <i class="fa-solid fa-circle-check" style="color: #10b981;"></i>
@@ -987,6 +1064,8 @@
 
     <script>
         let currentViewingOrgId = null;
+        let currentOrgUsersCache = [];
+        let currentOrgDeptsCache = [];
 
         function showToast(msg, isError = false) {
             const toast = document.getElementById('sa-toast');
@@ -1015,7 +1094,7 @@
             document.getElementById('modal-edit-org').classList.add('active');
         }
 
-        function openPlanModal(id, name, plan, maxUsers, aiEnabled, reportsEnabled, expiresAt) {
+        function openPlanModal(id, name, plan, maxUsers, aiEnabled, reportsEnabled, deptRestricted, expiresAt) {
             document.getElementById('plan-org-id').value = id;
             document.getElementById('plan-org-name').innerText = name + ` (#${id})`;
             const normPlan = (plan === 'paid' || plan === 'pro') ? 'pro' : (plan === 'enterprise' ? 'enterprise' : 'free');
@@ -1023,6 +1102,7 @@
             document.getElementById('plan-max-users').value = maxUsers || (normPlan === 'free' ? 10 : (normPlan === 'pro' ? 25 : 100));
             document.getElementById('plan-ai-enabled').checked = !!aiEnabled;
             document.getElementById('plan-reports-enabled').checked = !!reportsEnabled;
+            document.getElementById('plan-dept-restricted').checked = !!deptRestricted;
             if (expiresAt && expiresAt.length >= 10) {
                 document.getElementById('plan-expires-at').value = expiresAt.slice(0, 10);
             } else {
@@ -1060,6 +1140,7 @@
                 max_users: parseInt(document.getElementById('plan-max-users').value, 10) || 10,
                 ai_enabled: document.getElementById('plan-ai-enabled').checked ? 1 : 0,
                 reports_enabled: document.getElementById('plan-reports-enabled').checked ? 1 : 0,
+                dept_restricted: document.getElementById('plan-dept-restricted').checked ? 1 : 0,
                 plan_expires_at: document.getElementById('plan-expires-at').value || null
             };
 
@@ -1178,6 +1259,9 @@
                 const res = await fetch(`/superadmin/api/organizations/${orgId}/users`);
                 const data = await res.json();
                 if (data.success && data.users) {
+                    currentOrgUsersCache = data.users;
+                    currentOrgDeptsCache = Array.isArray(data.departments) ? data.departments : [];
+                    populateDeptDatalist();
                     renderUsersTable(data.users);
                 } else {
                     document.getElementById('org-users-tbody').innerHTML = `<tr><td colspan="5" style="text-align: center; color: red;">Failed to load users.</td></tr>`;
@@ -1187,6 +1271,16 @@
             }
         }
 
+        function escapeHtmlSa(str) {
+            return String(str || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function populateDeptDatalist() {
+            const dl = document.getElementById('sa-org-dept-datalist');
+            if (!dl) return;
+            dl.innerHTML = currentOrgDeptsCache.map(d => `<option value="${escapeHtmlSa(d)}">`).join('');
+        }
+
         function renderUsersTable(users) {
             const tbody = document.getElementById('org-users-tbody');
             if (users.length === 0) {
@@ -1194,33 +1288,159 @@
                 return;
             }
 
-            tbody.innerHTML = users.map(u => `
+            tbody.innerHTML = users.map(u => {
+                const mode = u.role === 'admin' ? 'all' : (u.dept_access_mode || 'own');
+                const extra = Array.isArray(u.allowed_departments) ? u.allowed_departments : [];
+                let accessBadge = '';
+                if (u.role === 'admin') {
+                    accessBadge = `<div style="font-size:11px; color:#2563eb; font-weight:600; margin-top:3px;"><i class="fa-solid fa-crown"></i> Always All Employees</div>`;
+                } else if (mode === 'all') {
+                    accessBadge = `<div style="font-size:11px; color:#059669; font-weight:600; margin-top:3px;"><i class="fa-solid fa-globe"></i> All Org Employees</div>`;
+                } else if (mode === 'custom' && extra.length) {
+                    accessBadge = `<div style="font-size:11px; color:#4f46e5; font-weight:600; margin-top:3px;"><i class="fa-solid fa-layer-group"></i> Multi: ${escapeHtmlSa(extra.join(', '))}</div>`;
+                } else {
+                    accessBadge = `<div style="font-size:11px; color:#64748b; margin-top:3px;"><i class="fa-solid fa-building-shield"></i> Own Dept Only</div>`;
+                }
+
+                return `
                 <tr>
                     <td>
-                        <strong style="color: #0f172a;">${u.name}</strong>
-                        <div style="font-size: 12px; color: var(--text-muted);">${u.email} ${u.phone ? '• ' + u.phone : ''}</div>
+                        <strong style="color: #0f172a;">${escapeHtmlSa(u.name)}</strong>
+                        <div style="font-size: 12px; color: var(--text-muted);">${escapeHtmlSa(u.email)} ${u.phone ? '• ' + escapeHtmlSa(u.phone) : ''}</div>
                     </td>
                     <td>
                         <span class="badge ${u.role === 'admin' ? 'badge-blue' : u.role === 'manager' ? 'badge-warning' : 'badge-gray'}">
-                            ${u.role.toUpperCase()}
+                            ${escapeHtmlSa(u.role.toUpperCase())}
                         </span>
                     </td>
-                    <td style="font-size: 13px;">${u.department || '-'}</td>
+                    <td style="font-size: 13px;">
+                        <strong>${escapeHtmlSa(u.department || 'General')}</strong>
+                        ${accessBadge}
+                    </td>
                     <td>
                         <span class="badge ${u.active ? 'badge-success' : 'badge-gray'}">
                             ${u.active ? 'Active' : 'Inactive'}
                         </span>
                     </td>
-                    <td style="text-align: right;">
-                        <button class="sa-act-btn btn-sm" onclick="promptResetPassword(${u.id}, '${u.name}')" title="Reset Password">
+                    <td style="text-align: right; white-space: nowrap;">
+                        <button class="sa-act-btn btn-sm" onclick="openDeptAccessModal(${u.id})" title="Department &amp; Assignee Access">
+                            <i class="fa-solid fa-building-shield" style="color:#4f46e5;"></i> Dept Access
+                        </button>
+                        <button class="sa-act-btn btn-sm" onclick="promptResetPassword(${u.id}, '${escapeHtmlSa(u.name).replace(/'/g, "\\'")}')" title="Reset Password">
                             <i class="fa-solid fa-key"></i> Password
                         </button>
                         <button class="sa-act-btn btn-sm" onclick="toggleUser(${u.id})" title="Toggle Active">
                             <i class="fa-solid fa-power-off"></i>
                         </button>
                     </td>
-                </tr>
-            `).join('');
+                </tr>`;
+            }).join('');
+        }
+
+        function openDeptAccessModal(userId) {
+            const u = currentOrgUsersCache.find(x => Number(x.id) === Number(userId));
+            if (!u) return;
+            document.getElementById('dept-access-user-id').value = u.id;
+            document.getElementById('dept-access-user-name').innerText = `${u.name} (${u.email}) — ${u.role.toUpperCase()}`;
+            document.getElementById('dept-access-primary').value = u.department || 'General';
+            document.getElementById('dept-access-mode').value = u.dept_access_mode || 'own';
+            document.getElementById('dept-custom-add-input').value = '';
+            renderDeptCheckboxes(u.allowed_departments || []);
+            onDeptAccessModeChange();
+            document.getElementById('modal-user-dept-access').classList.add('active');
+        }
+
+        function onDeptAccessModeChange() {
+            const mode = document.getElementById('dept-access-mode').value;
+            document.getElementById('dept-access-multi-box').style.display = (mode === 'custom') ? 'block' : 'none';
+        }
+
+        function renderDeptCheckboxes(selectedDepts) {
+            const grid = document.getElementById('dept-checkbox-grid');
+            const selectedLower = new Set((selectedDepts || []).map(d => String(d).trim().toLowerCase()));
+            const merged = [...currentOrgDeptsCache];
+            (selectedDepts || []).forEach(d => {
+                if (d && !merged.some(m => m.toLowerCase() === d.toLowerCase())) {
+                    merged.push(d);
+                }
+            });
+            merged.sort((a, b) => a.localeCompare(b));
+
+            if (merged.length === 0) {
+                grid.innerHTML = `<div style="font-size:12px; color:#64748b;">No departments yet. Add one below.</div>`;
+                return;
+            }
+            grid.innerHTML = merged.map(d => {
+                const checked = selectedLower.has(d.toLowerCase()) ? 'checked' : '';
+                return `
+                    <label style="display:flex; align-items:center; gap:7px; padding:7px 9px; background:#ffffff; border:1px solid #cbd5e1; border-radius:8px; font-size:12.5px; font-weight:600; color:#1e293b; cursor:pointer;">
+                        <input type="checkbox" class="dept-access-chk" value="${escapeHtmlSa(d)}" ${checked} style="width:15px; height:15px; accent-color:#4f46e5;">
+                        <span style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${escapeHtmlSa(d)}</span>
+                    </label>
+                `;
+            }).join('');
+        }
+
+        function addCustomDeptCheckbox() {
+            const input = document.getElementById('dept-custom-add-input');
+            const val = input.value.trim();
+            if (!val) return;
+            const currentChecked = Array.from(document.querySelectorAll('.dept-access-chk:checked')).map(c => c.value);
+            if (!currentChecked.some(d => d.toLowerCase() === val.toLowerCase())) {
+                currentChecked.push(val);
+            }
+            if (!currentOrgDeptsCache.some(d => d.toLowerCase() === val.toLowerCase())) {
+                currentOrgDeptsCache.push(val);
+            }
+            renderDeptCheckboxes(currentChecked);
+            input.value = '';
+        }
+
+        async function handleSaveDeptAccess(e) {
+            e.preventDefault();
+            const userId = document.getElementById('dept-access-user-id').value;
+            const btn = document.getElementById('btn-save-dept-access');
+            btn.disabled = true;
+            btn.innerHTML = `<i class="fa-solid fa-spinner fa-spin"></i> Saving...`;
+
+            const mode = document.getElementById('dept-access-mode').value;
+            const checkedDepts = Array.from(document.querySelectorAll('.dept-access-chk:checked')).map(c => c.value);
+            const payload = {
+                department: document.getElementById('dept-access-primary').value.trim(),
+                dept_access_mode: mode,
+                allowed_departments: mode === 'custom' ? checkedDepts : []
+            };
+
+            try {
+                const res = await fetch(`/superadmin/api/users/${userId}/department-access`, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+                const data = await res.json();
+                btn.disabled = false;
+                btn.innerHTML = `<i class="fa-solid fa-check"></i> Save Dept Access`;
+                if (data.success) {
+                    closeModal('modal-user-dept-access');
+                    showToast(data.message);
+                    if (currentViewingOrgId) {
+                        const usersRes = await fetch(`/superadmin/api/organizations/${currentViewingOrgId}/users`);
+                        const usersData = await usersRes.json();
+                        if (usersData.success) {
+                            currentOrgUsersCache = usersData.users;
+                            currentOrgDeptsCache = usersData.departments || currentOrgDeptsCache;
+                            populateDeptDatalist();
+                            renderUsersTable(usersData.users);
+                        }
+                    }
+                } else {
+                    alert('Error: ' + (data.message || 'Failed to save department access'));
+                }
+            } catch (err) {
+                btn.disabled = false;
+                btn.innerHTML = `<i class="fa-solid fa-check"></i> Save Dept Access`;
+                alert('Request failed: ' + err.message);
+            }
         }
 
         function toggleAddUserForm() {
@@ -1236,7 +1456,10 @@
                 name: document.getElementById('new-user-name').value.trim(),
                 email: document.getElementById('new-user-email').value.trim(),
                 password: document.getElementById('new-user-pass').value.trim(),
-                role: document.getElementById('new-user-role').value
+                role: document.getElementById('new-user-role').value,
+                department: document.getElementById('new-user-dept').value.trim(),
+                designation: document.getElementById('new-user-desig').value.trim(),
+                dept_access_mode: document.getElementById('new-user-dept-access').value
             };
 
             try {
@@ -1253,7 +1476,12 @@
                     // Refresh users
                     const usersRes = await fetch(`/superadmin/api/organizations/${currentViewingOrgId}/users`);
                     const usersData = await usersRes.json();
-                    if (usersData.success) renderUsersTable(usersData.users);
+                    if (usersData.success) {
+                        currentOrgUsersCache = usersData.users;
+                        currentOrgDeptsCache = usersData.departments || currentOrgDeptsCache;
+                        populateDeptDatalist();
+                        renderUsersTable(usersData.users);
+                    }
                 } else {
                     alert('Error: ' + data.message);
                 }
@@ -1296,7 +1524,12 @@
                     if (currentViewingOrgId) {
                         const usersRes = await fetch(`/superadmin/api/organizations/${currentViewingOrgId}/users`);
                         const usersData = await usersRes.json();
-                        if (usersData.success) renderUsersTable(usersData.users);
+                        if (usersData.success) {
+                            currentOrgUsersCache = usersData.users;
+                            currentOrgDeptsCache = usersData.departments || currentOrgDeptsCache;
+                            populateDeptDatalist();
+                            renderUsersTable(usersData.users);
+                        }
                     }
                 }
             } catch (err) {

@@ -55,7 +55,7 @@ async function init() {
     await pool.query(`
 CREATE TABLE IF NOT EXISTS ${prefix}organizations (id INT AUTO_INCREMENT PRIMARY KEY, name VARCHAR(150) NOT NULL, created_at DATETIME DEFAULT CURRENT_TIMESTAMP, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}organization_task_counters (organization_id INT PRIMARY KEY, last_task_number INT NOT NULL DEFAULT 0, updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP, FOREIGN KEY(organization_id) REFERENCES ${prefix}organizations(id) ON DELETE CASCADE) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS ${prefix}users (id INT AUTO_INCREMENT PRIMARY KEY,role ENUM('admin','manager','employee') NOT NULL,name VARCHAR(120) NOT NULL,email VARCHAR(190) NOT NULL,password VARCHAR(255) NOT NULL,phone VARCHAR(30) DEFAULT '',department VARCHAR(100) DEFAULT '',designation VARCHAR(100) DEFAULT '',photo VARCHAR(255) DEFAULT '',active BOOLEAN DEFAULT TRUE,organization_id INT NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ${prefix}users (id INT AUTO_INCREMENT PRIMARY KEY,role ENUM('admin','manager','employee') NOT NULL,name VARCHAR(120) NOT NULL,email VARCHAR(190) NOT NULL,password VARCHAR(255) NOT NULL,phone VARCHAR(30) DEFAULT '',department VARCHAR(100) NOT NULL,designation VARCHAR(100) DEFAULT '',photo VARCHAR(255) DEFAULT '',active BOOLEAN DEFAULT TRUE,organization_id INT NULL,dept_access_mode VARCHAR(20) NOT NULL DEFAULT 'own',allowed_departments TEXT NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}user_organizations (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, organization_id INT NOT NULL, role VARCHAR(50) DEFAULT 'member', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uk_user_org (user_id, organization_id), FOREIGN KEY(user_id) REFERENCES ${prefix}users(id) ON DELETE CASCADE, FOREIGN KEY(organization_id) REFERENCES ${prefix}organizations(id) ON DELETE CASCADE) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}projects (id INT AUTO_INCREMENT PRIMARY KEY,name VARCHAR(150) NOT NULL,description TEXT,start_date DATE NULL,end_date DATE NULL,status ENUM('Planned','In Progress','Completed','Cancelled') DEFAULT 'Planned',created_by INT NOT NULL,manager_id INT NOT NULL,organization_id INT NOT NULL DEFAULT 1,ai_tasks_generated BOOLEAN DEFAULT FALSE,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,started_at DATETIME NULL,completed_at DATETIME NULL,FOREIGN KEY(created_by) REFERENCES ${prefix}users(id),FOREIGN KEY(manager_id) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}project_updates (id INT AUTO_INCREMENT PRIMARY KEY,project_id INT NOT NULL,manager_id INT NOT NULL,message TEXT NOT NULL,progress_percent INT DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(project_id) REFERENCES ${prefix}projects(id) ON DELETE CASCADE,FOREIGN KEY(manager_id) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
@@ -98,6 +98,7 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
     try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN ai_enabled BOOLEAN DEFAULT FALSE`); } catch(e) {}
     try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN reports_enabled BOOLEAN DEFAULT FALSE`); } catch(e) {}
     try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN plan_expires_at DATE NULL`); } catch(e) {}
+    try { await pool.query(`ALTER TABLE ${prefix}organizations ADD COLUMN dept_restricted TINYINT(1) NOT NULL DEFAULT 0`); } catch(e) {}
     try { await pool.query(`UPDATE ${prefix}organizations SET plan = 'enterprise', max_users = 100, ai_enabled = TRUE, reports_enabled = TRUE WHERE id = 1 AND (plan IS NULL OR plan = 'free')`); } catch(e) {}
 
     // --- Projects audit trigger ---
@@ -385,6 +386,20 @@ async function migrateMultiOrg() {
         }
         if (!existingIndexes.has('idx_tasks_org_status')) {
             try { await pool.query(`CREATE INDEX idx_tasks_org_status ON ${prefix}tasks (organization_id, status_id)`); } catch (e) {}
+        }
+
+        // Department restriction & required department column migration
+        await addColumn(`${prefix}organizations`, 'dept_restricted', 'TINYINT(1) NOT NULL DEFAULT 0');
+        await addColumn(`${prefix}users`, 'dept_access_mode', "VARCHAR(20) NOT NULL DEFAULT 'own'");
+        await addColumn(`${prefix}users`, 'allowed_departments', 'TEXT NULL');
+        try {
+            await pool.query(`UPDATE ${prefix}users SET department = 'General' WHERE department IS NULL OR TRIM(department) = ''`);
+            await pool.query(`ALTER TABLE ${prefix}users MODIFY COLUMN department VARCHAR(100) NOT NULL`);
+            try {
+                await pool.query(`ALTER TABLE ${prefix}users ADD CONSTRAINT chk_users_dept_nonempty CHECK (TRIM(department) <> '')`);
+            } catch (chkErr) {}
+        } catch (deptErr) {
+            console.error('Department NOT NULL migration note:', deptErr.message);
         }
 
     } catch (err) {

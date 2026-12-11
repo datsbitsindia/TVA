@@ -1,5 +1,6 @@
 const { GoogleGenAI } = require('@google/genai');
 const config = require('../config');
+const departmentAccessService = require('./departmentAccessService');
 
 // Initialize Gemini Client
 const apiKey = process.env.GEMINI_API_KEY || config.geminiApiKey || '';
@@ -238,15 +239,18 @@ async function getOrganizationAiContext(user) {
         `).all(orgId);
         projectNames = (projs || []).map(p => p.name).filter(Boolean);
 
-        const members = await db.prepare(`
-            SELECT DISTINCT u.name
+        const rawMembers = await db.prepare(`
+            SELECT DISTINCT u.id, u.name, COALESCE(NULLIF(d.name, ''), u.department, '') AS department
             FROM users u
+            LEFT JOIN departments d ON d.id = u.department_id
             WHERE u.active = 1
               AND (u.organization_id = ? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id = ?))
             ORDER BY u.name ASC
-            LIMIT 100
+            LIMIT 150
         `).all(orgId, orgId);
-        teamNames = (members || []).map(m => m.name).filter(Boolean);
+        const deptScope = await departmentAccessService.getUserDepartmentScope(orgId, user);
+        const visibleMembers = departmentAccessService.filterUsersByDeptScope(rawMembers || [], deptScope);
+        teamNames = visibleMembers.map(m => m.name).filter(Boolean);
     } catch (e) {
         console.warn('getOrganizationAiContext DB warning:', e.message);
     }
@@ -691,13 +695,17 @@ async function transcribeAudioWithGroq(audioBuffer, filename = 'speech.webm', us
         try {
             const { db } = require('../database/init');
             const orgId = Number(user && user.organization_id) || 1;
-            const users = await db.prepare(`
-                SELECT DISTINCT name FROM users
-                WHERE active = 1
-                  AND (organization_id = ? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id = ?))
-                ORDER BY name ASC
-                LIMIT 40
+            const rawUsers = await db.prepare(`
+                SELECT DISTINCT u.id, u.name, COALESCE(NULLIF(d.name, ''), u.department, '') AS department
+                FROM users u
+                LEFT JOIN departments d ON d.id = u.department_id
+                WHERE u.active = 1
+                  AND (u.organization_id = ? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id = ?))
+                ORDER BY u.name ASC
+                LIMIT 100
             `).all(orgId, orgId);
+            const deptScope = await departmentAccessService.getUserDepartmentScope(orgId, user);
+            const users = departmentAccessService.filterUsersByDeptScope(rawUsers || [], deptScope).slice(0, 40);
             if (users && users.length) {
                 teamContext = users.map(u => u.name).filter(Boolean).join(', ');
             }

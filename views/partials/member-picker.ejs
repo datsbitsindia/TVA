@@ -1,0 +1,210 @@
+<%
+const pickerMode = (typeof mode !== 'undefined' && mode === 'single') ? 'single' : 'multi';
+const fieldName = (typeof inputName !== 'undefined' && inputName) ? inputName : 'assigned_to';
+const chipsId = (typeof chipsContainerId !== 'undefined' && chipsContainerId) ? chipsContainerId : `${pickerId}-chips`;
+const placeholderText = (typeof placeholder !== 'undefined' && placeholder) ? placeholder : '+ Select Employee or Manager to add...';
+const isRequired = Boolean(typeof required !== 'undefined' && required);
+const allowSelf = Boolean(typeof includeSelf !== 'undefined' && includeSelf && typeof user !== 'undefined' && user);
+const selectedSet = new Set((typeof selectedIds !== 'undefined' && Array.isArray(selectedIds) ? selectedIds : []).map(x => String(x).trim()).filter(Boolean));
+const excludeSet = new Set((typeof excludeIds !== 'undefined' && Array.isArray(excludeIds) ? excludeIds : []).map(x => String(x).trim()).filter(Boolean));
+
+const empList = (typeof employees !== 'undefined' && Array.isArray(employees))
+    ? employees.filter(e => !excludeSet.has(String(e.id)))
+    : [];
+const mgrList = (typeof managers !== 'undefined' && Array.isArray(managers))
+    ? managers.filter(m => !excludeSet.has(String(m.id)) && (!allowSelf || String(m.id) !== String(user.id)))
+    : [];
+
+const initialsFor = (nameStr) => {
+    const parts = String(nameStr || 'U').trim().split(/\s+/).filter(Boolean);
+    if (!parts.length) return 'U';
+    if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+};
+
+const allAvailable = [];
+if (allowSelf) {
+    allAvailable.push({
+        id: user.id,
+        name: user.name,
+        email: user.email || '',
+        designation: 'Self Task',
+        roleGroup: 'Self'
+    });
+}
+empList.forEach(e => {
+    allAvailable.push({
+        id: e.id,
+        name: e.name,
+        email: e.email || '',
+        designation: e.designation || 'Employee',
+        roleGroup: 'Employee'
+    });
+});
+mgrList.forEach(m => {
+    allAvailable.push({
+        id: m.id,
+        name: m.name,
+        email: m.email || '',
+        designation: m.designation || 'Manager',
+        roleGroup: 'Manager'
+    });
+});
+
+const initialSingleMember = (pickerMode === 'single' && selectedSet.size > 0)
+    ? allAvailable.find(u => selectedSet.has(String(u.id)))
+    : null;
+const scopeInfo = (typeof deptScope !== 'undefined' && deptScope) ? deptScope : null;
+%>
+<% if (scopeInfo && scopeInfo.restricted) { %>
+    <div style="display:inline-flex; align-items:center; gap:6px; font-size:11px; font-weight:700; color:#4338ca; background:#eef2ff; border:1px solid #c7d2fe; padding:3px 9px; border-radius:999px; margin-bottom:2px; width:fit-content; max-width:100%;">
+        <i class="fa-solid fa-building-shield"></i>
+        <span>Dept Scope: <%= (scopeInfo.allowedDepartments && scopeInfo.allowedDepartments.length) ? scopeInfo.allowedDepartments.join(', ') : (scopeInfo.userDepartment || 'Own Dept') %></span>
+    </div>
+<% } %>
+<div
+    class="tva-member-picker"
+    id="<%= pickerId %>"
+    data-picker-mode="<%= pickerMode %>"
+    data-input-name="<%= fieldName %>"
+    data-chips-id="<%= chipsId %>"
+    data-placeholder="<%= placeholderText %>"
+    data-required="<%= isRequired ? '1' : '0' %>"
+>
+    <% if (pickerMode === 'multi') { %>
+        <div class="assignees-chips-list" id="<%= chipsId %>">
+            <% allAvailable.filter(u => selectedSet.has(String(u.id))).forEach(u => { %>
+                <span class="assignee-chip <%= u.roleGroup === 'Manager' ? 'chip-manager' : (u.roleGroup === 'Self' ? 'chip-self' : '') %>" data-assignee-id="<%= u.id %>">
+                    <i class="fa-solid <%= u.roleGroup === 'Manager' ? 'fa-user-tie' : 'fa-user' %>"></i>
+                    <span class="tva-chip-text">
+                        <span><%= u.name %></span>
+                        <% if (u.email) { %><small class="tva-chip-email">&middot; <%= u.email %></small><% } %>
+                    </span>
+                    <input type="hidden" name="<%= fieldName %>" value="<%= u.id %>">
+                    <span class="chip-remove-btn" onclick="removeAssigneeChip(this)">&times;</span>
+                </span>
+            <% }) %>
+        </div>
+    <% } else { %>
+        <input type="hidden" name="<%= fieldName %>" value="<%= initialSingleMember ? initialSingleMember.id : '' %>" data-picker-value>
+    <% } %>
+
+    <button type="button" class="tva-picker-trigger" onclick="toggleMemberPicker(this)" aria-expanded="false">
+        <span class="tva-picker-trigger-label <%= initialSingleMember ? 'has-value' : '' %>">
+            <% if (initialSingleMember) { %>
+                <strong><%= initialSingleMember.name %></strong> (<%= initialSingleMember.designation %>)<% if (initialSingleMember.email) { %> &bull; <%= initialSingleMember.email %><% } %>
+            <% } else { %>
+                <%= placeholderText %>
+            <% } %>
+        </span>
+        <i class="fa-solid fa-chevron-down tva-picker-chevron"></i>
+    </button>
+
+    <div class="tva-picker-panel">
+        <div class="tva-picker-search-wrap">
+            <i class="fa-solid fa-magnifying-glass"></i>
+            <input
+                type="text"
+                class="tva-picker-search"
+                placeholder="Search name, designation, or email..."
+                oninput="filterMemberPicker(this)"
+                autocomplete="off"
+            >
+        </div>
+
+        <div class="tva-picker-list">
+            <% if (allowSelf) { %>
+                <div class="tva-picker-group">
+                    <div class="tva-picker-group-label">Quick Assign</div>
+                    <button
+                        type="button"
+                        class="tva-member-card <%= selectedSet.has(String(user.id)) ? 'is-selected' : '' %>"
+                        data-picker-card
+                        data-user-id="<%= user.id %>"
+                        data-name="<%= user.name %> (Self)"
+                        data-raw-name="<%= user.name %>"
+                        data-designation="Self Task"
+                        data-email="<%= user.email || '' %>"
+                        data-role="Self"
+                        data-search="<%= `${user.name} self ${user.email || ''}`.toLowerCase() %>"
+                        onclick="selectMemberCard(this)"
+                    >
+                        <span class="tva-member-avatar role-self"><%= initialsFor(user.name) %></span>
+                        <span class="tva-member-info">
+                            <span class="tva-member-top">
+                                <span class="tva-member-name">Assign to Myself (<%= user.name %>)</span>
+                                <span class="tva-member-role-badge is-self">Self Task</span>
+                            </span>
+                            <span class="tva-member-email"><i class="fa-regular fa-envelope"></i> <span><%= user.email || 'Your own account' %></span></span>
+                        </span>
+                        <span class="tva-member-check"><i class="fa-solid fa-check"></i></span>
+                    </button>
+                </div>
+            <% } %>
+
+            <% if (empList.length) { %>
+                <div class="tva-picker-group">
+                    <div class="tva-picker-group-label">Employees (<%= empList.length %>)</div>
+                    <% empList.forEach(e => { const desig = e.designation || 'Employee'; %>
+                        <button
+                            type="button"
+                            class="tva-member-card <%= selectedSet.has(String(e.id)) ? 'is-selected' : '' %>"
+                            data-picker-card
+                            data-user-id="<%= e.id %>"
+                            data-name="<%= e.name %>"
+                            data-raw-name="<%= e.name %>"
+                            data-designation="<%= desig %>"
+                            data-email="<%= e.email || '' %>"
+                            data-role="Employee"
+                            data-search="<%= `${e.name} ${desig} ${e.email || ''} employee`.toLowerCase() %>"
+                            onclick="selectMemberCard(this)"
+                        >
+                            <span class="tva-member-avatar role-employee"><%= initialsFor(e.name) %></span>
+                            <span class="tva-member-info">
+                                <span class="tva-member-top">
+                                    <span class="tva-member-name"><%= e.name %></span>
+                                    <span class="tva-member-role-badge"><%= desig %></span>
+                                </span>
+                                <span class="tva-member-email"><i class="fa-regular fa-envelope"></i> <span><%= e.email || 'No email set' %></span></span>
+                            </span>
+                            <span class="tva-member-check"><i class="fa-solid fa-check"></i></span>
+                        </button>
+                    <% }) %>
+                </div>
+            <% } %>
+
+            <% if (mgrList.length) { %>
+                <div class="tva-picker-group">
+                    <div class="tva-picker-group-label">Managers (<%= mgrList.length %>)</div>
+                    <% mgrList.forEach(m => { const desig = m.designation || 'Manager'; %>
+                        <button
+                            type="button"
+                            class="tva-member-card <%= selectedSet.has(String(m.id)) ? 'is-selected' : '' %>"
+                            data-picker-card
+                            data-user-id="<%= m.id %>"
+                            data-name="<%= m.name %>"
+                            data-raw-name="<%= m.name %>"
+                            data-designation="<%= desig %>"
+                            data-email="<%= m.email || '' %>"
+                            data-role="Manager"
+                            data-search="<%= `${m.name} ${desig} ${m.email || ''} manager`.toLowerCase() %>"
+                            onclick="selectMemberCard(this)"
+                        >
+                            <span class="tva-member-avatar role-manager"><%= initialsFor(m.name) %></span>
+                            <span class="tva-member-info">
+                                <span class="tva-member-top">
+                                    <span class="tva-member-name"><%= m.name %></span>
+                                    <span class="tva-member-role-badge is-manager"><%= desig %></span>
+                                </span>
+                                <span class="tva-member-email"><i class="fa-regular fa-envelope"></i> <span><%= m.email || 'No email set' %></span></span>
+                            </span>
+                            <span class="tva-member-check"><i class="fa-solid fa-check"></i></span>
+                        </button>
+                    <% }) %>
+                </div>
+            <% } %>
+
+            <div class="tva-picker-empty" style="display:none;">No team members match your search.</div>
+        </div>
+    </div>
+</div>

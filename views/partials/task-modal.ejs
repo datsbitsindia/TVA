@@ -59,30 +59,21 @@
                     </label>
 
                     <% if (typeof employees !== 'undefined' || typeof managers !== 'undefined') { %>
-                    <label class="full">
-                        <span>Assignees / Team Members (Select Multiple)</span>
-                        <div class="multi-assignee-picker">
-                            <div class="assignees-chips-list" id="single-task-assignee-chips"></div>
-                            <select class="assignee-select-dropdown" onchange="addAssigneeChip(this, 'single-task-assignee-chips')">
-                                <option value="">+ Select Employee or Manager to add...</option>
-                                <option value="<%= user.id %>" data-name="<%= user.name %> (Self)" data-role="Self">Assign to Myself (Self Task)</option>
-                                <% if (typeof employees !== 'undefined' && employees.length) { %>
-                                    <optgroup label="Employees">
-                                        <% employees.forEach(e => { %>
-                                            <option value="<%= e.id %>" data-name="<%= e.name %>" data-role="Employee"><%= e.name %> (<%= e.designation || 'Employee' %>)</option>
-                                        <% }) %>
-                                    </optgroup>
-                                <% } %>
-                                <% if (typeof managers !== 'undefined' && managers.length) { %>
-                                    <optgroup label="Managers">
-                                        <% managers.filter(m => m.id !== user.id).forEach(m => { %>
-                                            <option value="<%= m.id %>" data-name="<%= m.name %>" data-role="Manager"><%= m.name %> (<%= m.designation || 'Manager' %>)</option>
-                                        <% }) %>
-                                    </optgroup>
-                                <% } %>
-                            </select>
-                        </div>
-                    </label>
+                    <div class="full tva-field-block">
+                        <span class="tva-field-label">Assignees / Team Members (Select Multiple)</span>
+                        <%- include('member-picker', {
+                            pickerId: 'single-task-picker',
+                            mode: 'multi',
+                            inputName: 'assigned_to',
+                            chipsContainerId: 'single-task-assignee-chips',
+                            placeholder: '+ Select Employee or Manager to add...',
+                            includeSelf: true,
+                            user: user,
+                            deptScope: typeof deptScope !== 'undefined' ? deptScope : null,
+                            employees: typeof employees !== 'undefined' ? employees : [],
+                            managers: typeof managers !== 'undefined' ? managers : []
+                        }) %>
+                    </div>
                     <% } else { %>
                         <input type="hidden" name="assigned_to" value="<%= user.id %>">
                     <% } %>
@@ -148,27 +139,21 @@
                     </label>
 
                     <% if ((typeof employees !== 'undefined' && employees.length) || (typeof managers !== 'undefined' && managers.length)) { %>
-                    <label class="full">
-                        Assignee
-                        <select name="assigned_to" required>
-                            <option value="">Select Assignee...</option>
-                            <option value="<%= user.id %>"><%= user.name %> (Self)</option>
-                            <% if (typeof employees !== 'undefined' && employees.length) { %>
-                                <optgroup label="Employees">
-                                    <% employees.forEach(e => { %>
-                                        <option value="<%= e.id %>"><%= e.name %> (<%= e.designation || 'Employee' %>)</option>
-                                    <% }) %>
-                                </optgroup>
-                            <% } %>
-                            <% if (typeof managers !== 'undefined' && managers.length) { %>
-                                <optgroup label="Managers">
-                                    <% managers.forEach(m => { %>
-                                        <option value="<%= m.id %>"><%= m.name %> (<%= m.designation || 'Manager' %>)</option>
-                                    <% }) %>
-                                </optgroup>
-                            <% } %>
-                        </select>
-                    </label>
+                    <div class="full tva-field-block">
+                        <span class="tva-field-label">Assignee</span>
+                        <%- include('member-picker', {
+                            pickerId: 'routine-task-picker',
+                            mode: 'single',
+                            inputName: 'assigned_to',
+                            required: true,
+                            placeholder: 'Select Assignee (Name, Designation, Email)...',
+                            includeSelf: true,
+                            user: user,
+                            deptScope: typeof deptScope !== 'undefined' ? deptScope : null,
+                            employees: typeof employees !== 'undefined' ? employees : [],
+                            managers: typeof managers !== 'undefined' ? managers : []
+                        }) %>
+                    </div>
                     <% } else { %>
                         <input type="hidden" name="assigned_to" value="<%= user.id %>">
                     <% } %>

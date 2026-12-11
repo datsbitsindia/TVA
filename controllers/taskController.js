@@ -7,6 +7,7 @@ const activity = require('../services/activityService');
 const notifications = require('../services/notificationService');
 const routineService = require('../services/routineService');
 const escalationService = require('../services/escalationService');
+const departmentAccessService = require('../services/departmentAccessService');
 const config = require('../config');
 
 const baseQuery = `
@@ -294,8 +295,12 @@ exports.list = async (req, res, next) => {
 
         const { tasks, kpiCounts, pagination } = await getTasksWithPaginationAndCounts(req);
 
-        const employees = await db.prepare("SELECT id,name,designation FROM users WHERE role='employee' AND active=1 AND (organization_id=? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY name").all(orgId, orgId);
-        const managers = await db.prepare("SELECT id,name,designation FROM users WHERE role='manager' AND active=1 AND (organization_id=? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY name").all(orgId, orgId);
+        const rawEmployees = await db.prepare("SELECT u.id, u.name, u.email, COALESCE(NULLIF(d.name, ''), u.department, '') AS department, COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation, u.role FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN designations des ON des.id = u.designation_id WHERE u.role='employee' AND u.active=1 AND (u.organization_id=? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY u.name").all(orgId, orgId);
+        const rawManagers = await db.prepare("SELECT u.id, u.name, u.email, COALESCE(NULLIF(d.name, ''), u.department, '') AS department, COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation, u.role FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN designations des ON des.id = u.designation_id WHERE u.role='manager' AND u.active=1 AND (u.organization_id=? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY u.name").all(orgId, orgId);
+
+        const deptScope = await departmentAccessService.getUserDepartmentScope(orgId, u);
+        const employees = departmentAccessService.filterUsersByDeptScope(rawEmployees, deptScope);
+        const managers = departmentAccessService.filterUsersByDeptScope(rawManagers, deptScope);
 
         const reportingUsers = await db.prepare("SELECT id,name,role,designation FROM users WHERE role IN ('manager','admin') AND active=1 AND (organization_id=? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY role, name").all(orgId, orgId);
         const projects = await db.prepare("SELECT id,name FROM projects WHERE organization_id=? AND ((status NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled') AND status_id NOT IN (2, 3)) OR name='Self Task') ORDER BY CASE WHEN name='Self Task' THEN 0 ELSE 1 END, name").all(orgId);
@@ -318,6 +323,7 @@ exports.list = async (req, res, next) => {
             pagination,
             employees,
             managers,
+            deptScope,
             reportingUsers,
             projects,
             dailyRoutines,
@@ -337,8 +343,11 @@ exports.detail = async (req, res) => {
     }
     const comments = await db.prepare('SELECT c.*,u.name FROM comments c JOIN users u ON u.id=c.user_id WHERE task_id=? ORDER BY c.created_at').all(task.id);
     const attachments = await db.prepare('SELECT * FROM attachments WHERE task_id=? ORDER BY created_at DESC').all(task.id);
-    const employees = await db.prepare("SELECT id,name,designation FROM users WHERE role='employee' AND active=1 AND (organization_id=? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY name").all(orgId, orgId);
-    const managers = await db.prepare("SELECT id,name,designation FROM users WHERE role='manager' AND active=1 AND (organization_id=? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY name").all(orgId, orgId);
+    const rawEmployees = await db.prepare("SELECT u.id, u.name, u.email, COALESCE(NULLIF(d.name, ''), u.department, '') AS department, COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation, u.role FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN designations des ON des.id = u.designation_id WHERE u.role='employee' AND u.active=1 AND (u.organization_id=? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY u.name").all(orgId, orgId);
+    const rawManagers = await db.prepare("SELECT u.id, u.name, u.email, COALESCE(NULLIF(d.name, ''), u.department, '') AS department, COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation, u.role FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN designations des ON des.id = u.designation_id WHERE u.role='manager' AND u.active=1 AND (u.organization_id=? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY u.name").all(orgId, orgId);
+    const deptScope = await departmentAccessService.getUserDepartmentScope(orgId, req.session.user);
+    const employees = departmentAccessService.filterUsersByDeptScope(rawEmployees, deptScope);
+    const managers = departmentAccessService.filterUsersByDeptScope(rawManagers, deptScope);
     const projects = req.session.user.role === 'admin' ? await db.prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY name").all(orgId) : await db.prepare("SELECT id,name FROM projects WHERE organization_id=? AND FIND_IN_SET(?, manager_id) > 0 ORDER BY name").all(orgId, req.session.user.id);
     const forwardLogs = await db.prepare(`
         SELECT f.*, ufrom.name as from_name, uto.name as to_name
@@ -391,6 +400,7 @@ exports.detail = async (req, res) => {
         attachments,
         employees,
         managers,
+        deptScope,
         projects,
         forwardLogs,
         taskAssignees,
@@ -417,8 +427,19 @@ exports.forward = async (req, res) => {
             return res.status(403).render('error', { message: 'Admin can only view tasks. Forwarding is disabled in Updates.' });
         }
 
-        const targetUser = await db.prepare("SELECT * FROM users WHERE id=? AND role IN ('employee', 'manager') AND active=1").get(toUserId);
-        if (!targetUser) return res.status(400).render('error', { message: 'Selected colleague not found or inactive.' });
+        const orgId = user.organization_id || 1;
+        const targetUser = await db.prepare(`
+            SELECT u.*, COALESCE(NULLIF(d.name, ''), u.department, '') AS dept_name
+            FROM users u
+            LEFT JOIN departments d ON d.id = u.department_id
+            WHERE u.id=? AND u.role IN ('employee', 'manager') AND u.active=1
+              AND (u.organization_id=? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id=?))
+        `).get(toUserId, orgId, orgId);
+        if (!targetUser) return res.status(400).render('error', { message: 'Selected colleague not found or inactive in your organization.' });
+        const fwdDeptScope = await departmentAccessService.getUserDepartmentScope(orgId, user);
+        if (!departmentAccessService.filterUsersByDeptScope([targetUser], fwdDeptScope).length) {
+            return res.status(403).render('error', { message: 'Access denied: You can only forward tasks to allowed departments.' });
+        }
 
         const fromUser = await db.prepare("SELECT name FROM users WHERE id=?").get(user.id);
         const noteText = reason || 'Handover';

@@ -51,11 +51,14 @@ window.resetTaskModal = function() {
             }
         });
 
-        // Clear dynamic assignee chips
+        // Clear dynamic assignee chips and custom member pickers
         const chipContainer = document.getElementById('single-task-assignee-chips');
         if (chipContainer) chipContainer.innerHTML = '';
         const assigneeSelect = singleForm.querySelector('.assignee-select-dropdown');
         if (assigneeSelect) assigneeSelect.value = '';
+        singleForm.querySelectorAll('.tva-member-picker').forEach(p => {
+            if (window.resetMemberPicker) window.resetMemberPicker(p);
+        });
     }
 
     // 2. Reset Daily Routine Form
@@ -64,6 +67,9 @@ window.resetTaskModal = function() {
         routineForm.reset();
         routineForm.querySelectorAll('input:not([type="hidden"]):not([type="checkbox"]), textarea').forEach(input => {
             input.value = '';
+        });
+        routineForm.querySelectorAll('.tva-member-picker').forEach(p => {
+            if (window.resetMemberPicker) window.resetMemberPicker(p);
         });
         const mandatoryCheckbox = routineForm.querySelector('input[name="mandatory"]');
         if (mandatoryCheckbox) mandatoryCheckbox.checked = true;
@@ -217,11 +223,55 @@ function initMasterAutocomplete() {
         });
     });
 }
+function buildAssigneeChipElement({ val, name, email, role, fieldName }) {
+    let chipClass = 'assignee-chip';
+    if (role === 'Manager') chipClass += ' chip-manager';
+    if (role === 'Self') chipClass += ' chip-self';
+
+    const chip = document.createElement('span');
+    chip.className = chipClass;
+    chip.setAttribute('data-assignee-id', String(val));
+
+    const icon = document.createElement('i');
+    icon.className = `fa-solid ${role === 'Manager' ? 'fa-user-tie' : 'fa-user'}`;
+    chip.appendChild(icon);
+
+    const textWrap = document.createElement('span');
+    textWrap.className = 'tva-chip-text';
+
+    const nameSpan = document.createElement('span');
+    nameSpan.textContent = name;
+    textWrap.appendChild(nameSpan);
+
+    if (email) {
+        const emailSmall = document.createElement('small');
+        emailSmall.className = 'tva-chip-email';
+        emailSmall.textContent = ` · ${email}`;
+        textWrap.appendChild(emailSmall);
+    }
+    chip.appendChild(textWrap);
+
+    const hiddenInput = document.createElement('input');
+    hiddenInput.type = 'hidden';
+    hiddenInput.name = fieldName || 'assigned_to';
+    hiddenInput.value = String(val);
+    chip.appendChild(hiddenInput);
+
+    const removeBtn = document.createElement('span');
+    removeBtn.className = 'chip-remove-btn';
+    removeBtn.innerHTML = '&times;';
+    removeBtn.setAttribute('onclick', 'removeAssigneeChip(this)');
+    chip.appendChild(removeBtn);
+
+    return chip;
+}
+
 window.addAssigneeChip = function(selectEl, containerId, inputName) {
     const val = selectEl.value;
     if (!val) return;
     const opt = selectEl.options[selectEl.selectedIndex];
     const name = opt.getAttribute('data-name') || opt.dataset.name || opt.text;
+    const email = opt.getAttribute('data-email') || opt.dataset.email || '';
     const role = opt.getAttribute('data-role') || opt.dataset.role || '';
     const fieldName = inputName || 'assigned_to';
 
@@ -233,30 +283,191 @@ window.addAssigneeChip = function(selectEl, containerId, inputName) {
         return;
     }
 
-    let chipClass = 'assignee-chip';
-    if (role === 'Manager') chipClass += ' chip-manager';
-    if (role === 'Self') chipClass += ' chip-self';
-
-    const chip = document.createElement('span');
-    chip.className = chipClass;
-    chip.setAttribute('data-assignee-id', val);
-    chip.innerHTML = `
-        <i class="fa-solid ${role === 'Manager' ? 'fa-user-tie' : 'fa-user'}"></i>
-        <span>${name}</span>
-        <input type="hidden" name="${fieldName}" value="${val}">
-        <span class="chip-remove-btn" onclick="removeAssigneeChip(this)">&times;</span>
-    `;
-
-    container.appendChild(chip);
+    container.appendChild(buildAssigneeChipElement({ val, name, email, role, fieldName }));
     selectEl.value = '';
 };
 
-
-
 window.removeAssigneeChip = function(btnEl) {
     const chip = btnEl.closest('.assignee-chip');
-    if (chip) chip.remove();
+    if (!chip) return;
+    const removedId = chip.getAttribute('data-assignee-id');
+    const picker = chip.closest('.tva-member-picker');
+    chip.remove();
+
+    if (picker && removedId) {
+        picker.querySelectorAll(`[data-picker-card][data-user-id="${CSS.escape(String(removedId))}"]`).forEach(card => {
+            card.classList.remove('is-selected');
+        });
+    }
 };
+
+window.toggleMemberPicker = function(triggerBtn) {
+    const picker = triggerBtn && triggerBtn.closest('.tva-member-picker');
+    if (!picker) return;
+    const willOpen = !picker.classList.contains('is-open');
+
+    document.querySelectorAll('.tva-member-picker.is-open').forEach(openPicker => {
+        if (openPicker !== picker) {
+            openPicker.classList.remove('is-open');
+            const trig = openPicker.querySelector('.tva-picker-trigger');
+            if (trig) trig.setAttribute('aria-expanded', 'false');
+        }
+    });
+
+    picker.classList.toggle('is-open', willOpen);
+    triggerBtn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    triggerBtn.classList.remove('is-invalid');
+
+    if (willOpen) {
+        const searchInput = picker.querySelector('.tva-picker-search');
+        if (searchInput && window.innerWidth > 640) {
+            setTimeout(() => searchInput.focus(), 40);
+        }
+    }
+};
+
+window.filterMemberPicker = function(searchInput) {
+    const picker = searchInput && searchInput.closest('.tva-member-picker');
+    if (!picker) return;
+    const query = String(searchInput.value || '').trim().toLowerCase();
+    let visibleCount = 0;
+
+    picker.querySelectorAll('.tva-picker-group').forEach(group => {
+        let groupVisible = 0;
+        group.querySelectorAll('[data-picker-card]').forEach(card => {
+            const haystack = card.getAttribute('data-search') || '';
+            const match = !query || haystack.includes(query);
+            card.style.display = match ? '' : 'none';
+            if (match) {
+                groupVisible++;
+                visibleCount++;
+            }
+        });
+        group.style.display = groupVisible > 0 ? '' : 'none';
+    });
+
+    const emptyMsg = picker.querySelector('.tva-picker-empty');
+    if (emptyMsg) emptyMsg.style.display = visibleCount === 0 ? 'block' : 'none';
+};
+
+window.selectMemberCard = function(cardEl) {
+    const picker = cardEl && cardEl.closest('.tva-member-picker');
+    if (!picker) return;
+
+    const mode = picker.dataset.pickerMode || 'multi';
+    const fieldName = picker.dataset.inputName || 'assigned_to';
+    const val = cardEl.getAttribute('data-user-id');
+    const name = cardEl.getAttribute('data-name') || cardEl.getAttribute('data-raw-name') || '';
+    const rawName = cardEl.getAttribute('data-raw-name') || name;
+    const designation = cardEl.getAttribute('data-designation') || '';
+    const email = cardEl.getAttribute('data-email') || '';
+    const role = cardEl.getAttribute('data-role') || '';
+
+    if (mode === 'single') {
+        const hiddenVal = picker.querySelector('[data-picker-value]');
+        if (hiddenVal) hiddenVal.value = val;
+
+        picker.querySelectorAll('[data-picker-card]').forEach(c => c.classList.remove('is-selected'));
+        cardEl.classList.add('is-selected');
+
+        const trig = picker.querySelector('.tva-picker-trigger');
+        const labelEl = picker.querySelector('.tva-picker-trigger-label');
+        if (labelEl) {
+            labelEl.innerHTML = '';
+            const strongName = document.createElement('strong');
+            strongName.textContent = rawName;
+            labelEl.appendChild(strongName);
+            const metaText = document.createTextNode(
+                `${designation ? ` (${designation})` : ''}${email ? ` • ${email}` : ''}`
+            );
+            labelEl.appendChild(metaText);
+            labelEl.classList.add('has-value');
+        }
+        if (trig) {
+            trig.classList.remove('is-invalid');
+            trig.setAttribute('aria-expanded', 'false');
+        }
+        picker.classList.remove('is-open');
+        return;
+    }
+
+    const chipsId = picker.dataset.chipsId;
+    const container = chipsId ? document.getElementById(chipsId) : picker.querySelector('.assignees-chips-list');
+    if (!container) return;
+
+    const existingChip = container.querySelector(`[data-assignee-id="${CSS.escape(String(val))}"]`);
+    if (existingChip) {
+        existingChip.remove();
+        cardEl.classList.remove('is-selected');
+        return;
+    }
+
+    container.appendChild(buildAssigneeChipElement({ val, name, email, role, fieldName }));
+    cardEl.classList.add('is-selected');
+};
+
+window.resetMemberPicker = function(picker) {
+    if (!picker) return;
+    picker.classList.remove('is-open');
+    const trig = picker.querySelector('.tva-picker-trigger');
+    if (trig) {
+        trig.setAttribute('aria-expanded', 'false');
+        trig.classList.remove('is-invalid');
+    }
+
+    const searchInput = picker.querySelector('.tva-picker-search');
+    if (searchInput) {
+        searchInput.value = '';
+        window.filterMemberPicker(searchInput);
+    }
+
+    const mode = picker.dataset.pickerMode || 'multi';
+    if (mode === 'single') {
+        const hiddenVal = picker.querySelector('[data-picker-value]');
+        if (hiddenVal) hiddenVal.value = '';
+        const labelEl = picker.querySelector('.tva-picker-trigger-label');
+        if (labelEl) {
+            labelEl.textContent = picker.dataset.placeholder || 'Select Assignee...';
+            labelEl.classList.remove('has-value');
+        }
+    } else {
+        const chipsId = picker.dataset.chipsId;
+        const container = chipsId ? document.getElementById(chipsId) : picker.querySelector('.assignees-chips-list');
+        if (container) container.innerHTML = '';
+    }
+
+    picker.querySelectorAll('[data-picker-card]').forEach(c => c.classList.remove('is-selected'));
+};
+
+document.addEventListener('click', (e) => {
+    if (!e.target.closest('.tva-member-picker')) {
+        document.querySelectorAll('.tva-member-picker.is-open').forEach(p => {
+            p.classList.remove('is-open');
+            const trig = p.querySelector('.tva-picker-trigger');
+            if (trig) trig.setAttribute('aria-expanded', 'false');
+        });
+    }
+});
+
+document.addEventListener('submit', (e) => {
+    const form = e.target;
+    if (!form || !form.querySelectorAll) return;
+    const requiredSingles = form.querySelectorAll('.tva-member-picker[data-picker-mode="single"][data-required="1"]');
+    for (const picker of requiredSingles) {
+        const hiddenVal = picker.querySelector('[data-picker-value]');
+        if (!hiddenVal || !String(hiddenVal.value || '').trim()) {
+            e.preventDefault();
+            const trig = picker.querySelector('.tva-picker-trigger');
+            picker.classList.add('is-open');
+            if (trig) {
+                trig.classList.add('is-invalid');
+                trig.setAttribute('aria-expanded', 'true');
+                trig.scrollIntoView({ behavior: 'smooth', block: 'center' });
+            }
+            return;
+        }
+    }
+});
 
 document.addEventListener('DOMContentLoaded', initMasterAutocomplete);
 

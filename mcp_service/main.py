@@ -1,5 +1,6 @@
 import os
 import re
+import json
 from pathlib import Path
 import mysql.connector
 from fastapi import FastAPI, HTTPException
@@ -116,67 +117,130 @@ def resolve_org_id(conn, user: Dict[str, Any], table_prefix: Optional[str] = Non
     return 1
 
 
-def fetch_org_members_internal(conn, organization_id: int, table_prefix: Optional[str] = None) -> List[Dict[str, Any]]:
-    """Fetch active members strictly belonging to the given organization_id."""
+def resolve_user_dept_scope(conn, organization_id: int, requesting_user_id: Optional[int] = None,
+                            requesting_user_role: Optional[str] = None, table_prefix: Optional[str] = None) -> Optional[set]:
+    """Return lowercase set of allowed departments if org is dept_restricted and user is not admin/all-access; None means unrestricted."""
+    if not conn or not requesting_user_id:
+        return None
+    if (requesting_user_role or "").strip().lower() == "admin":
+        return None
+
+    try:
+        o_tbl = get_table_name(conn, "organizations", table_prefix)
+        u_tbl = get_table_name(conn, "users", table_prefix)
+        d_tbl = get_table_name(conn, "departments", table_prefix)
+        cursor = conn.cursor(dictionary=True)
+
+        cursor.execute(f"SHOW COLUMNS FROM `{o_tbl}` LIKE 'dept_restricted'")
+        if not cursor.fetchone():
+            cursor.close()
+            return None
+
+        cursor.execute(f"SELECT COALESCE(dept_restricted, 0) AS dept_restricted FROM `{o_tbl}` WHERE id = %s LIMIT 1", (organization_id,))
+        org_row = cursor.fetchone()
+        if not org_row or not int(org_row.get("dept_restricted") or 0):
+            cursor.close()
+            return None
+
+        cursor.execute(f"SHOW COLUMNS FROM `{u_tbl}` LIKE 'dept_access_mode'")
+        has_access_cols = bool(cursor.fetchone())
+        select_extra = ", COALESCE(u.dept_access_mode, 'own') AS dept_access_mode, u.allowed_departments" if has_access_cols else ""
+        dept_join = f"LEFT JOIN `{d_tbl}` d ON d.id = u.department_id" if table_exists(conn, d_tbl) else ""
+        dept_col = "COALESCE(NULLIF(d.name, ''), u.department, '') AS dept_name" if table_exists(conn, d_tbl) else "COALESCE(u.department, '') AS dept_name"
+
+        cursor.execute(f"SELECT {dept_col} {select_extra} FROM `{u_tbl}` u {dept_join} WHERE u.id = %s LIMIT 1", (int(requesting_user_id),))
+        u_row = cursor.fetchone()
+        cursor.close()
+        if not u_row:
+            return None
+
+        mode = str(u_row.get("dept_access_mode") or "own").strip().lower()
+        if mode == "all":
+            return None
+
+        allowed = set()
+        own_dept = str(u_row.get("dept_name") or "").strip().lower()
+        if own_dept:
+            allowed.add(own_dept)
+
+        raw_extra = u_row.get("allowed_departments")
+        if raw_extra and (mode == "custom" or str(raw_extra).strip()):
+            extra_list = []
+            raw_str = str(raw_extra).strip()
+            if raw_str.startswith("["):
+                try:
+                    parsed = json.loads(raw_str)
+                    if isinstance(parsed, list):
+                        extra_list = parsed
+                except Exception:
+                    extra_list = raw_str.split(",")
+            else:
+                extra_list = raw_str.split(",")
+            for item in extra_list:
+                val = str(item or "").strip().lower()
+                if val:
+                    allowed.add(val)
+
+        return allowed
+    except Exception as e:
+        print("resolve_user_dept_scope error:", e)
+        return None
+
+
+def fetch_org_members_internal(conn, organization_id: int, table_prefix: Optional[str] = None,
+                               requesting_user_id: Optional[int] = None, requesting_user_role: Optional[str] = None) -> List[Dict[str, Any]]:
+    """Fetch active members strictly belonging to the given organization_id and visible under department rules."""
     u_tbl = get_table_name(conn, "users", table_prefix)
     uo_tbl = get_table_name(conn, "user_organizations", table_prefix)
+    d_tbl = get_table_name(conn, "departments", table_prefix)
+    has_d = table_exists(conn, d_tbl)
+    dept_expr = "COALESCE(NULLIF(d.name, ''), u.department, '') AS department" if has_d else "u.department"
+    dept_join = f"LEFT JOIN `{d_tbl}` d ON d.id = u.department_id" if has_d else ""
     cursor = conn.cursor(dictionary=True)
 
     if table_exists(conn, uo_tbl):
         cursor.execute(f"""
-            SELECT DISTINCT id, name, email, role, department, designation
-            FROM `{u_tbl}`
-            WHERE active = 1
-              AND (organization_id = %s OR id IN (SELECT user_id FROM `{uo_tbl}` WHERE organization_id = %s))
-            ORDER BY name
+            SELECT DISTINCT u.id, u.name, u.email, u.role, {dept_expr}, u.designation
+            FROM `{u_tbl}` u
+            {dept_join}
+            WHERE u.active = 1
+              AND (u.organization_id = %s OR u.id IN (SELECT user_id FROM `{uo_tbl}` WHERE organization_id = %s))
+            ORDER BY u.name
         """, (organization_id, organization_id))
     else:
         cursor.execute(f"""
-            SELECT id, name, email, role, department, designation
-            FROM `{u_tbl}`
-            WHERE active = 1 AND organization_id = %s
-            ORDER BY name
+            SELECT u.id, u.name, u.email, u.role, {dept_expr}, u.designation
+            FROM `{u_tbl}` u
+            {dept_join}
+            WHERE u.active = 1 AND u.organization_id = %s
+            ORDER BY u.name
         """, (organization_id,))
 
     members = cursor.fetchall() or []
     cursor.close()
+
+    allowed_depts = resolve_user_dept_scope(conn, organization_id, requesting_user_id, requesting_user_role, table_prefix)
+    if allowed_depts is not None:
+        members = [m for m in members if str(m.get("department") or "").strip().lower() in allowed_depts]
+
     return members
 
 
-def find_org_member_by_query(conn, query_text: str, organization_id: int, table_prefix: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Resolve a user by email or name strictly within the given organization_id."""
+def find_org_member_by_query(conn, query_text: str, organization_id: int, table_prefix: Optional[str] = None,
+                             requesting_user_id: Optional[int] = None, requesting_user_role: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Resolve a user by email or name strictly within the given organization_id and allowed department visibility."""
     if not query_text or not str(query_text).strip():
         return None
-    q = str(query_text).strip()
-    u_tbl = get_table_name(conn, "users", table_prefix)
-    uo_tbl = get_table_name(conn, "user_organizations", table_prefix)
-    cursor = conn.cursor(dictionary=True)
+    q = str(query_text).strip().lower()
+    visible_members = fetch_org_members_internal(conn, organization_id, table_prefix, requesting_user_id, requesting_user_role)
 
-    org_clause = (
-        f"(organization_id = %s OR id IN (SELECT user_id FROM `{uo_tbl}` WHERE organization_id = %s))"
-        if table_exists(conn, uo_tbl)
-        else "organization_id = %s"
-    )
-    org_params = (organization_id, organization_id) if table_exists(conn, uo_tbl) else (organization_id,)
-
-    # 1. Exact email or name match first
-    cursor.execute(
-        f"SELECT id, name, email FROM `{u_tbl}` WHERE active = 1 AND {org_clause} AND (LOWER(email) = LOWER(%s) OR LOWER(TRIM(name)) = LOWER(%s)) LIMIT 1",
-        org_params + (q, q)
-    )
-    row = cursor.fetchone()
-    if row:
-        cursor.close()
-        return row
-
-    # 2. Partial match within same organization only
-    cursor.execute(
-        f"SELECT id, name, email FROM `{u_tbl}` WHERE active = 1 AND {org_clause} AND (email LIKE %s OR name LIKE %s) ORDER BY name LIMIT 1",
-        org_params + (f"%{q}%", f"%{q}%")
-    )
-    row = cursor.fetchone()
-    cursor.close()
-    return row
+    for m in visible_members:
+        if str(m.get("email") or "").strip().lower() == q or str(m.get("name") or "").strip().lower() == q:
+            return m
+    for m in visible_members:
+        if q in str(m.get("email") or "").strip().lower() or q in str(m.get("name") or "").strip().lower():
+            return m
+    return None
 
 
 # --- TOOL DEFINITIONS ---
@@ -611,10 +675,10 @@ def get_delayed_projects(user_id: int, user_role: str = "user", organization_id:
 
 
 @mcp.tool()
-def create_new_task(title: str, user_id: int, description: Optional[str] = None, priority: Optional[str] = "Medium",
+def create_new_task(title: str, user_id: int, user_role: str = "user", description: Optional[str] = None, priority: Optional[str] = "Medium",
                     assigned_to_email: Optional[str] = None, project_name: Optional[str] = None, due_date: Optional[str] = None,
                     organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
-    """Create a new task strictly scoped to the user's organization and team members."""
+    """Create a new task strictly scoped to the user's organization and visible team members."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
@@ -630,12 +694,12 @@ def create_new_task(title: str, user_id: int, description: Optional[str] = None,
         assigned_user_name = "Self"
 
         if assigned_to_email and str(assigned_to_email).strip():
-            user_row = find_org_member_by_query(conn, assigned_to_email, organization_id, table_prefix)
+            user_row = find_org_member_by_query(conn, assigned_to_email, organization_id, table_prefix, user_id, user_role)
             if not user_row:
-                org_members = fetch_org_members_internal(conn, organization_id, table_prefix)
+                org_members = fetch_org_members_internal(conn, organization_id, table_prefix, user_id, user_role)
                 member_names = ", ".join([m["name"] for m in org_members]) or "None"
                 return {
-                    "error": f"Team member '{assigned_to_email}' does not exist in this organization. Valid team members in this organization are: {member_names}."
+                    "error": f"Team member '{assigned_to_email}' is not available in your allowed department scope for this organization. Valid visible team members are: {member_names}."
                 }
             assigned_user_id = user_row["id"]
             assigned_user_name = user_row["name"]
@@ -927,9 +991,9 @@ def delete_task(task_id: int, organization_id: int = 1, table_prefix: Optional[s
 
 
 @mcp.tool()
-def reassign_task(task_id: int, user_id: int, assigned_to_email: str,
+def reassign_task(task_id: int, user_id: int, assigned_to_email: str, user_role: str = "user",
                   organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
-    """Reassign or forward a task to another team member strictly within the same organization."""
+    """Reassign or forward a task to another visible team member strictly within the same organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
@@ -939,11 +1003,11 @@ def reassign_task(task_id: int, user_id: int, assigned_to_email: str,
         a_tbl = get_table_name(conn, "task_assignees", table_prefix)
         f_tbl = get_table_name(conn, "task_forward_logs", table_prefix)
 
-        user_row = find_org_member_by_query(conn, assigned_to_email, organization_id, table_prefix)
+        user_row = find_org_member_by_query(conn, assigned_to_email, organization_id, table_prefix, user_id, user_role)
         if not user_row:
-            org_members = fetch_org_members_internal(conn, organization_id, table_prefix)
+            org_members = fetch_org_members_internal(conn, organization_id, table_prefix, user_id, user_role)
             member_names = ", ".join([m["name"] for m in org_members]) or "None"
-            return {"error": f"User '{assigned_to_email}' not found in this organization. Valid team members: {member_names}."}
+            return {"error": f"User '{assigned_to_email}' is not available in your allowed department scope. Valid team members: {member_names}."}
 
         cursor = conn.cursor(dictionary=True)
         cursor.execute(f"SELECT id, title, assigned_to FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
@@ -1027,13 +1091,13 @@ def add_comment_to_task(task_id: int, user_id: int, message: str,
 
 
 @mcp.tool()
-def get_team_members(organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
-    """Fetch active team members, employees, and managers strictly belonging to the logged-in user's organization."""
+def get_team_members(user_id: Optional[int] = None, user_role: str = "user", organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Fetch active team members, employees, and managers strictly belonging to the logged-in user's organization and department scope."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
     try:
-        members = fetch_org_members_internal(conn, organization_id, table_prefix)
+        members = fetch_org_members_internal(conn, organization_id, table_prefix, user_id, user_role)
         return {"count": len(members), "organization_id": organization_id, "members": members, "team": members}
     except Exception as e:
         return {"error": str(e)}

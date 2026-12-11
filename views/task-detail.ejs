@@ -369,25 +369,22 @@
         <h2><i class="fa-solid fa-share" style="color:#6366f1;"></i> Forward Task to Colleague</h2>
         <p class="muted" style="font-size:13px; margin-bottom:14px;">Select the colleague you want to hand over this task to and provide a handover note.</p>
         <form action="/tasks/<%= task.id %>/forward" method="post" class="form-grid">
-            <label class="full">Forward To Colleague
-                <select name="to_user_id" required>
-                    <option value="">Select Colleague...</option>
-                    <% if (typeof employees !== 'undefined' && employees.length) { %>
-                        <optgroup label="Employees">
-                            <% employees.filter(e => e.id !== task.assigned_to).forEach(e => { %>
-                                <option value="<%= e.id %>"><%= e.name %> (<%= e.designation || 'Employee' %>)</option>
-                            <% }) %>
-                        </optgroup>
-                    <% } %>
-                    <% if (typeof managers !== 'undefined' && managers.length) { %>
-                        <optgroup label="Managers">
-                            <% managers.filter(m => m.id !== task.assigned_to).forEach(m => { %>
-                                <option value="<%= m.id %>"><%= m.name %> (Manager)</option>
-                            <% }) %>
-                        </optgroup>
-                    <% } %>
-                </select>
-            </label>
+            <div class="full tva-field-block">
+                <span class="tva-field-label">Forward To Colleague</span>
+                <%- include('partials/member-picker', {
+                    pickerId: 'forward-task-picker',
+                    mode: 'single',
+                    inputName: 'to_user_id',
+                    required: true,
+                    placeholder: 'Select Colleague (Name, Designation, Email)...',
+                    includeSelf: false,
+                    excludeIds: String(task.assigned_to || '').split(','),
+                    user: user,
+                    deptScope: typeof deptScope !== 'undefined' ? deptScope : null,
+                    employees: typeof employees !== 'undefined' ? employees : [],
+                    managers: typeof managers !== 'undefined' ? managers : []
+                }) %>
+            </div>
             <label class="full">Handover Note / Reason
                 <textarea name="reason" rows="3" required placeholder="e.g. Front-end complete ho gaya hai, Backend API binding ke liye forward kar raha hu."></textarea>
             </label>
@@ -421,36 +418,21 @@
                     <textarea name="description" class="ck-editor-target" rows="3"><%= task.description||'' %></textarea>
                 </label>
                 <% if (user.role === 'manager') { %>
-                <div class="full multi-assignee-picker">
-                    <label>Assignees / Team Members (Select Multiple)</label>
-                    <div class="assignees-chips-list" id="edit-task-assignees-list">
-                        <% const currentAssigneesArr = String(task.assigned_to||'').split(',').filter(Boolean); %>
-                        <% (typeof employees!=='undefined'?employees:[]).concat(typeof managers!=='undefined'?managers:[]).filter(u => currentAssigneesArr.includes(String(u.id))).forEach(u => { %>
-                            <span class="assignee-chip <%= u.role==='manager'?'chip-manager':'' %>" data-assignee-id="<%= u.id %>">
-                                <i class="fa-solid <%= u.role==='manager'?'fa-user-tie':'fa-user' %>"></i>
-                                <span><%= u.name %></span>
-                                <input type="hidden" name="assigned_to" value="<%= u.id %>">
-                                <span class="chip-remove-btn" onclick="removeAssigneeChip(this)">&times;</span>
-                            </span>
-                        <% }) %>
-                    </div>
-                    <select onchange="addAssigneeChip(this, 'edit-task-assignees-list')">
-                        <option value="">+ Add Employee or Manager...</option>
-                        <% if (typeof employees !== 'undefined' && employees.length) { %>
-                            <optgroup label="Employees">
-                                <% employees.forEach(e => { %>
-                                    <option value="<%= e.id %>" data-name="<%= e.name %>" data-role="Employee"><%= e.name %> (<%= e.designation || 'Employee' %>)</option>
-                                <% }) %>
-                            </optgroup>
-                        <% } %>
-                        <% if (typeof managers !== 'undefined' && managers.length) { %>
-                            <optgroup label="Managers">
-                                <% managers.forEach(m => { %>
-                                    <option value="<%= m.id %>" data-name="<%= m.name %>" data-role="Manager"><%= m.name %> (Manager)</option>
-                                <% }) %>
-                            </optgroup>
-                        <% } %>
-                    </select>
+                <div class="full tva-field-block">
+                    <span class="tva-field-label">Assignees / Team Members (Select Multiple)</span>
+                    <%- include('partials/member-picker', {
+                        pickerId: 'edit-task-picker',
+                        mode: 'multi',
+                        inputName: 'assigned_to',
+                        chipsContainerId: 'edit-task-assignees-list',
+                        placeholder: '+ Add Employee or Manager...',
+                        includeSelf: false,
+                        selectedIds: String(task.assigned_to || '').split(','),
+                        user: user,
+                        deptScope: typeof deptScope !== 'undefined' ? deptScope : null,
+                        employees: typeof employees !== 'undefined' ? employees : [],
+                        managers: typeof managers !== 'undefined' ? managers : []
+                    }) %>
                 </div>
                 <% } else { %>
                     <% String(task.assigned_to||'').split(',').filter(Boolean).forEach(uid => { %>
