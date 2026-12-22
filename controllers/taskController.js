@@ -142,8 +142,11 @@ const getTasksWithPaginationAndCounts = async (req) => {
     };
 
     // 2. Build task list filters
+    const tab = (req.query.task_tab && req.query.task_tab.trim() !== '') ? req.query.task_tab.trim().toLowerCase() : 'assigned-to-me';
+    // In Assigned tab, creators track overall task status (tasks.status) rather than personal sub-status
+    const statusLookupUserId = tab === 'assigned-by-me' ? 0 : u.id;
     const filters = [baseFilter];
-    const queryParams = [u.id, ...baseParams];
+    const queryParams = [statusLookupUserId, ...baseParams];
 
     if (req.query.forwarded === '1') {
         filters.push('t.is_forwarded=1');
@@ -185,7 +188,6 @@ const getTasksWithPaginationAndCounts = async (req) => {
         queryParams.push(projVal, projVal);
     }
 
-    const tab = (req.query.task_tab && req.query.task_tab.trim() !== '') ? req.query.task_tab.trim().toLowerCase() : 'assigned-to-me';
     if (tab === 'assigned-to-me') {
         filters.push("(FIND_IN_SET(?, t.assigned_to) > 0 OR t.id IN (SELECT task_id FROM task_assignees WHERE user_id=?))");
         queryParams.push(u.id, u.id);
@@ -447,34 +449,50 @@ exports.forward = async (req, res) => {
         await db.prepare('INSERT INTO task_forward_logs(task_id, from_user_id, to_user_id, reason) VALUES(?,?,?,?)')
             .run(taskId, Number(user.id), Number(targetUser.id), noteText);
 
-        // 1. Target user (e.g. Priya) is assigned with Pending status (0) for testing/action
+        const currentAssignees = String(task.assigned_to || '').split(',').map(x => x.trim()).filter(Boolean);
+        const isCreatorForwarding = Number(task.created_by) === Number(user.id);
+        const isSenderAlreadyAssignee = currentAssignees.includes(String(user.id));
+
+        // Ensure existing assignees (from single-assignee tasks) keep their current sub-status before main task flips to In Progress
+        const prevStatusId = Number(task.status_id !== undefined && task.status_id !== null ? task.status_id : 0);
+        for (const existingUid of currentAssignees) {
+            if (Number(existingUid) && Number(existingUid) !== Number(targetUser.id)) {
+                await db.prepare(`
+                    INSERT IGNORE INTO task_assignees(task_id, user_id, status, status_id, completed_at)
+                    VALUES(?,?,?,?,NULL)
+                `).run(taskId, Number(existingUid), prevStatusId, prevStatusId);
+            }
+        }
+
+        // 1. Target user (receiver) is assigned with Pending status (0)
         await db.prepare(`
             INSERT INTO task_assignees(task_id, user_id, status, status_id, completed_at)
             VALUES(?,?,0,0,NULL)
             ON DUPLICATE KEY UPDATE status=0, status_id=0, completed_at=NULL
         `).run(taskId, Number(targetUser.id));
 
-        // 2. Sender user (e.g. Chetan) completed their work and forwarded for testing/handover:
-        // Mark sender's individual status in task_assignees as Completed (2)
-        await db.prepare(`
-            INSERT INTO task_assignees(task_id, user_id, status, status_id, completed_at)
-            VALUES(?,?,2,2,NOW())
-            ON DUPLICATE KEY UPDATE status=2, status_id=2, completed_at=COALESCE(completed_at, NOW())
-        `).run(taskId, Number(user.id));
+        // 2. If a non-creator assignee (or self-assignee handing off work) forwarded the task,
+        // mark sender's individual status as Completed (2); if creator is assigning/delegating to someone else, keep creator as creator only
+        if (!isCreatorForwarding || isSenderAlreadyAssignee) {
+            await db.prepare(`
+                INSERT INTO task_assignees(task_id, user_id, status, status_id, completed_at)
+                VALUES(?,?,2,2,NOW())
+                ON DUPLICATE KEY UPDATE status=2, status_id=2, completed_at=COALESCE(completed_at, NOW())
+            `).run(taskId, Number(user.id));
+        }
 
-        const currentAssignees = String(task.assigned_to || '').split(',').map(x => x.trim()).filter(Boolean);
         if (!currentAssignees.includes(String(targetUser.id))) {
             currentAssignees.push(String(targetUser.id));
         }
-        if (!currentAssignees.includes(String(user.id))) {
+        if ((!isCreatorForwarding || isSenderAlreadyAssignee) && !currentAssignees.includes(String(user.id))) {
             currentAssignees.push(String(user.id));
         }
         const updatedAssignedToStr = currentAssignees.join(',');
 
-        // 3. Since task is now in testing / delegated to target user, overall task status is In Progress (1)!
-        // - Creator (Hari) sees "In Progress" in Assigned tab
-        // - Sender (Chetan) sees "Completed" in To Do tab
-        // - Receiver (Priya) sees "Pending" with Forwarded badge in To Do tab
+        // 3. Overall task status becomes In Progress (1) until all assignees complete:
+        // - Creator sees "In Progress" in Assigned tab
+        // - Non-creator forwarder sees "Completed" in To Do tab
+        // - Existing assignees preserve their sub-status (e.g. "Pending") and Receiver sees "Pending" with Forwarded badge in To Do tab
         await db.prepare(`
             UPDATE tasks 
             SET assigned_to=?, 
