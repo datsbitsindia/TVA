@@ -917,19 +917,75 @@ body {
 
 /* Glass Desktop Sidebar (> 900px) */
 @media (min-width: 901px) {
-    html:not(.gray-glass-theme) .sidebar {
-        background: linear-gradient(180deg, #152744 0%, #0d1a30 100%) !important;
-        backdrop-filter: blur(20px) saturate(180%) !important;
-        -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
-        border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
-        box-shadow: 4px 0 24px rgba(0, 0, 0, 0.15) !important;
+    html:not(.dark-theme):not(.gray-glass-theme) .sidebar {
+        background: rgba(240, 246, 255, 0.72) !important;
+        backdrop-filter: blur(28px) saturate(180%) !important;
+        -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
+        border-right: 1px solid rgba(255, 255, 255, 0.8) !important;
+        box-shadow: 4px 0 24px rgba(15, 23, 42, 0.06) !important;
     }
+    html:not(.dark-theme):not(.gray-glass-theme) .sidebar nav a {
+        color: #475569 !important;
+        font-size: 13.5px !important;
+        font-weight: 600 !important;
+        padding: 11px 16px !important;
+        border-radius: 12px !important;
+        display: flex !important;
+        align-items: center !important;
+        gap: 12px !important;
+        transition: all 0.22s cubic-bezier(0.4, 0, 0.2, 1) !important;
+        background: transparent !important;
+        border: 1px solid transparent !important;
+    }
+    html:not(.dark-theme):not(.gray-glass-theme) .sidebar nav a i {
+        color: #64748b !important;
+        font-size: 16px !important;
+        width: 20px !important;
+        text-align: center !important;
+        transition: all 0.22s ease !important;
+    }
+    html:not(.dark-theme):not(.gray-glass-theme) .sidebar nav a:hover {
+        color: #0f172a !important;
+        background: rgba(255, 255, 255, 0.7) !important;
+        border: 1px solid rgba(203, 213, 225, 0.6) !important;
+        transform: translateX(4px) !important;
+    }
+    html:not(.dark-theme):not(.gray-glass-theme) .sidebar nav a:hover i {
+        color: #2563eb !important;
+        transform: scale(1.15) !important;
+    }
+    html:not(.dark-theme):not(.gray-glass-theme) .sidebar nav a.active {
+        background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%) !important;
+        color: #ffffff !important;
+        font-weight: 700 !important;
+        border-radius: 12px !important;
+        box-shadow: 0 4px 14px rgba(37, 99, 235, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.25) !important;
+        border: 1px solid rgba(29, 78, 216, 0.25) !important;
+        position: relative !important;
+    }
+    html:not(.dark-theme):not(.gray-glass-theme) .sidebar nav a.active i {
+        color: #ffffff !important;
+        filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.2)) !important;
+    }
+    html:not(.dark-theme):not(.gray-glass-theme) .sidebar nav a.active::before {
+        content: "" !important;
+        position: absolute !important;
+        left: -8px !important;
+        top: 50% !important;
+        transform: translateY(-50%) !important;
+        width: 4px !important;
+        height: 20px !important;
+        border-radius: 99px !important;
+        background: #2563eb !important;
+        box-shadow: 0 0 8px rgba(37, 99, 235, 0.45) !important;
+    }
+
     html.dark-theme .sidebar {
         background: linear-gradient(180deg, #131418 0%, #0d0e11 100%) !important;
         border-right: 1px solid rgba(255, 255, 255, 0.08) !important;
         box-shadow: 4px 0 28px rgba(0, 0, 0, 0.6) !important;
     }
-    html:not(.gray-glass-theme) .sidebar nav a {
+    html.dark-theme .sidebar nav a {
         color: #cbd5e1 !important;
         font-size: 13.5px !important;
         font-weight: 600 !important;
@@ -942,24 +998,24 @@ body {
         background: transparent !important;
         border: 1px solid transparent !important;
     }
-    html:not(.gray-glass-theme) .sidebar nav a i {
+    html.dark-theme .sidebar nav a i {
         color: #93c5fd !important;
         font-size: 16px !important;
         width: 20px !important;
         text-align: center !important;
         transition: all 0.22s ease !important;
     }
-    html:not(.gray-glass-theme) .sidebar nav a:hover {
+    html.dark-theme .sidebar nav a:hover {
         color: #ffffff !important;
         background: rgba(255, 255, 255, 0.10) !important;
         border: 1px solid rgba(255, 255, 255, 0.12) !important;
         transform: translateX(4px) !important;
     }
-    html:not(.gray-glass-theme) .sidebar nav a:hover i {
+    html.dark-theme .sidebar nav a:hover i {
         color: #60a5fa !important;
         transform: scale(1.15) !important;
     }
-    html:not(.gray-glass-theme) .sidebar nav a.active {
+    html.dark-theme .sidebar nav a.active {
         background: linear-gradient(135deg, #3b82f6 0%, #1d4ed8 100%) !important;
         color: #ffffff !important;
         font-weight: 700 !important;
@@ -968,11 +1024,11 @@ body {
         border: 1px solid rgba(255, 255, 255, 0.25) !important;
         position: relative !important;
     }
-    html:not(.gray-glass-theme) .sidebar nav a.active i {
+    html.dark-theme .sidebar nav a.active i {
         color: #ffffff !important;
         filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.3)) !important;
     }
-    html:not(.gray-glass-theme) .sidebar nav a.active::before {
+    html.dark-theme .sidebar nav a.active::before {
         content: "" !important;
         position: absolute !important;
         left: -8px !important;
