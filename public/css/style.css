@@ -279,7 +279,6 @@ body::after {
 .metric-card,
 .ui-panel,
 .entity-card,
-.modal-card,
 .task-detail-card,
 .project-hero,
 .compact-filter,
@@ -290,6 +289,17 @@ body::after {
     border: 1px solid rgba(255, 255, 255, 0.8) !important;
     box-shadow: 0 12px 36px 0 rgba(15, 23, 42, 0.06), inset 0 1px 0 0 rgba(255, 255, 255, 0.95) !important;
     border-radius: 12px !important;
+}
+
+.modal-card,
+.modal-content {
+    background: #f1f5f9 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 1px solid #d8e2f0 !important;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24) !important;
+    border-radius: 18px !important;
+    color: #0b1d3a !important;
 }
 
 /* Windows 11 Acrylic Topbar Header */
@@ -1429,8 +1439,6 @@ html.gray-glass-theme body::after {
 html.gray-glass-theme .panel,
 html.gray-glass-theme .stat,
 html.gray-glass-theme .ui-panel,
-html.gray-glass-theme .modal-card,
-html.gray-glass-theme .modal-content,
 html.gray-glass-theme .task-detail-card,
 html.gray-glass-theme .project-hero,
 html.gray-glass-theme .compact-filter,
@@ -1772,7 +1780,7 @@ html.gray-glass-theme .modal {
 html.gray-glass-theme .modal-card,
 html.gray-glass-theme .modal-content,
 html.gray-glass-theme #task-modal .modal-card {
-    background: #ffffff !important;
+    background: #f1f5f9 !important;
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
     border: 1px solid #d8e2f0 !important;
@@ -2292,10 +2300,10 @@ html.gray-glass-theme body .task-info-grid div b {
     width: 295px;
     padding: 12px;
     border-radius: 18px;
-    background: #ffffff;
+    background: #f1f5f9;
     color: #0f172a;
     box-shadow: 0 18px 45px rgba(15, 23, 42, 0.14), 0 4px 12px rgba(15, 23, 42, 0.08);
-    border: 1px solid #e2e8f0;
+    border: 1px solid #d8e2f0;
 }
 
 /* Active User Card */
@@ -2304,7 +2312,7 @@ html.gray-glass-theme body .task-info-grid div b {
     align-items: center;
     gap: 10px;
     padding-bottom: 12px;
-    border-bottom: 1px solid #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
 }
 .tva-profile-active-avatar {
     width: 38px;
@@ -2462,7 +2470,7 @@ html.gray-glass-theme body .task-info-grid div b {
 
 /* Actions */
 .tva-profile-action-group {
-    border-top: 1px solid #f1f5f9;
+    border-top: 1px solid #e2e8f0;
     margin-top: 10px;
     padding-top: 8px;
 }
@@ -2472,8 +2480,8 @@ html.gray-glass-theme body .task-info-grid div b {
     gap: 10px;
     width: 100%;
     padding: 9px 12px;
-    border: 1px solid #e2e8f0;
-    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
     color: #1e293b;
     border-radius: 10px;
     cursor: pointer;
@@ -2550,16 +2558,16 @@ html.gray-glass-theme body .task-info-grid div b {
 .tva-add-modal-card {
     width: 100%;
     max-width: 390px;
-    background: #ffffff;
-    border-radius: 20px;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.3);
-    border: 1px solid #e2e8f0;
+    background: #f1f5f9;
+    border-radius: 18px;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.28);
+    border: 1px solid #d8e2f0;
     overflow: hidden;
-    color: #0f172a;
+    color: #0b1d3a;
 }
 .tva-add-modal-header {
     padding: 18px 22px 14px;
-    border-bottom: 1px solid #f1f5f9;
+    border-bottom: 1px solid #e2e8f0;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -2625,9 +2633,9 @@ html.gray-glass-theme body .task-info-grid div b {
     padding: 8px 14px;
     font-size: 13px;
     border-radius: 8px;
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    color: #475569;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    color: #334155;
 }
 
 /* ── Gray Glass Theme Overrides ── */
@@ -2651,11 +2659,11 @@ html.gray-glass-theme .tva-profile-arrow {
 }
 
 html.gray-glass-theme .tva-profile-popup {
-    background: rgba(225, 232, 242, 0.92) !important;
-    backdrop-filter: blur(28px) saturate(180%) !important;
-    -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
-    border-color: rgba(255, 255, 255, 0.75) !important;
-    box-shadow: 0 18px 45px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9) !important;
+    background: #f1f5f9 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-color: #d8e2f0 !important;
+    box-shadow: 0 18px 45px rgba(15, 23, 42, 0.16), 0 4px 12px rgba(15, 23, 42, 0.08) !important;
     color: #0f172a !important;
 }
 html.gray-glass-theme .tva-profile-active-card {
@@ -2706,8 +2714,8 @@ html.gray-glass-theme .tva-profile-signout-row {
     border-top-color: rgba(255, 255, 255, 0.5) !important;
 }
 html.gray-glass-theme .tva-profile-add-btn {
-    background: rgba(255, 255, 255, 0.45) !important;
-    border-color: rgba(255, 255, 255, 0.7) !important;
+    background: #ffffff !important;
+    border-color: #cbd5e1 !important;
     color: #0f172a !important;
 }
 html.gray-glass-theme .tva-profile-add-btn:hover {
@@ -2732,14 +2740,14 @@ html.gray-glass-theme .tva-profile-signout-all-btn:hover {
     color: #0f172a !important;
 }
 
-/* Modal Gray Glass */
+/* Modal Gray Glass -> Soft Light Gray Matching APK */
 html.gray-glass-theme .tva-add-modal-card {
-    background: rgba(230, 236, 245, 0.94) !important;
-    backdrop-filter: blur(28px) saturate(180%) !important;
-    -webkit-backdrop-filter: blur(28px) saturate(180%) !important;
-    border-color: rgba(255, 255, 255, 0.75) !important;
-    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.2) !important;
-    color: #0f172a !important;
+    background: #f1f5f9 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border-color: #d8e2f0 !important;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24) !important;
+    color: #0b1d3a !important;
 }
 html.gray-glass-theme .tva-add-modal-header {
     border-bottom-color: rgba(255, 255, 255, 0.5) !important;

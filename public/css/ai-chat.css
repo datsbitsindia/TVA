@@ -33,10 +33,10 @@
     max-width: calc(100vw - 32px);
     height: 520px;
     max-height: calc(100vh - 120px);
-    background: #ffffff;
-    border-radius: 16px;
-    box-shadow: 0 16px 40px rgba(15, 23, 42, 0.15);
-    border: 1px solid #e2e8f0;
+    background: #f1f5f9;
+    border-radius: 18px;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22);
+    border: 1px solid #d8e2f0;
     z-index: 9998;
     display: flex;
     flex-direction: column;
@@ -324,13 +324,13 @@ html.dark-theme .ai-speak-btn:hover {
     color: #ffffff !important;
 }
 
-/* AI Chat Drawer Gray Glass Mode */
+/* AI Chat Drawer Gray Glass Mode -> Clean Soft Light Gray Popup */
 html.gray-glass-theme .ai-chat-drawer {
-    background: rgba(213, 220, 228, 0.85) !important;
-    border: 1px solid rgba(255, 255, 255, 0.5) !important;
-    box-shadow: 0 20px 50px rgba(0, 0, 0, 0.12) !important;
-    backdrop-filter: blur(24px) saturate(1.2) !important;
-    -webkit-backdrop-filter: blur(24px) saturate(1.2) !important;
+    background: #f1f5f9 !important;
+    border: 1px solid #d8e2f0 !important;
+    box-shadow: 0 24px 60px rgba(15, 23, 42, 0.22) !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
 }
 
 html.gray-glass-theme .ai-chat-body {
@@ -340,27 +340,27 @@ html.gray-glass-theme .ai-chat-body {
 html.gray-glass-theme .ai-msg.bot,
 html.gray-glass-theme .ai-msg.assistant,
 html.gray-glass-theme .ai-msg:not(.user) {
-    background: rgba(255, 255, 255, 0.3) !important;
+    background: #ffffff !important;
     color: #0F172A !important;
-    border: 1px solid rgba(255, 255, 255, 0.4) !important;
+    border: 1px solid #e2e8f0 !important;
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.04) !important;
 }
 
 html.gray-glass-theme .ai-msg.user {
-    background: rgba(255, 255, 255, 0.55) !important;
-    color: #0F172A !important;
-    border: 1px solid rgba(255, 255, 255, 0.7) !important;
-    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.06) !important;
+    background: #3b68b7 !important;
+    color: #ffffff !important;
+    border: 1px solid #3b68b7 !important;
+    box-shadow: 0 4px 14px rgba(59, 104, 183, 0.2) !important;
 }
 
 html.gray-glass-theme .ai-chat-footer {
-    background: rgba(213, 220, 228, 0.95) !important;
-    border-top: 1px solid rgba(255, 255, 255, 0.4) !important;
+    background: #f1f5f9 !important;
+    border-top: 1px solid #e2e8f0 !important;
 }
 
 html.gray-glass-theme .ai-chat-input {
-    background: rgba(255, 255, 255, 0.35) !important;
-    border: 1px solid rgba(255, 255, 255, 0.5) !important;
+    background: #ffffff !important;
+    border: 1px solid #cbd5e1 !important;
     color: #0F172A !important;
 }
 

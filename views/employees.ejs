@@ -445,7 +445,7 @@ document.addEventListener('DOMContentLoaded', function() {
         padding: 16px;
     }
     .rm-card {
-        background: #ffffff;
+        background: #f1f5f9;
         border-radius: 18px;
         max-width: 580px;
         width: 100%;
@@ -459,18 +459,18 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     .rm-header {
         padding: 18px 22px;
-        border-bottom: 1px solid #f1f5f9;
+        border-bottom: 1px solid #e2e8f0;
         display: flex;
         align-items: center;
         justify-content: space-between;
-        background: linear-gradient(135deg, #f8fafc 0%, #f1f5f9 100%);
+        background: transparent;
         flex-shrink: 0;
     }
     .rm-title { margin: 0; font-size: 16px; font-weight: 700; color: #0f172a; }
     .rm-sub { color: #64748b; font-size: 12px; }
     .rm-close-btn {
         border: none;
-        background: #f1f5f9;
+        background: #ffffff;
         color: #64748b;
         width: 32px;
         height: 32px;
@@ -481,9 +481,9 @@ document.addEventListener('DOMContentLoaded', function() {
         align-items: center;
         justify-content: center;
     }
-    .rm-body { padding: 20px 22px; overflow-y: auto; flex: 1; background: #ffffff; }
+    .rm-body { padding: 20px 22px; overflow-y: auto; flex: 1; background: transparent; }
     .rm-meter-box {
-        background: #f8fafc;
+        background: #ffffff;
         border: 1px solid #e2e8f0;
         border-radius: 16px;
         padding: 18px;
@@ -512,7 +512,7 @@ document.addEventListener('DOMContentLoaded', function() {
     .rm-factor-val { font-size: 17px; font-weight: 700; color: #0f172a; }
     .rm-factor-sub { color: #94a3b8; font-size: 10px; }
     .rm-formula-box {
-        background: #f1f5f9;
+        background: #ffffff;
         border-radius: 12px;
         padding: 12px 14px;
         font-size: 11px;
@@ -643,30 +643,30 @@ document.addEventListener('DOMContentLoaded', function() {
         border-color: #fcd34d !important;
     }
     html.gray-glass-theme .rm-card {
-        background: rgba(241, 245, 249, 0.96) !important;
-        backdrop-filter: blur(28px) saturate(160%) !important;
-        -webkit-backdrop-filter: blur(28px) saturate(160%) !important;
-        border: 1px solid rgba(255, 255, 255, 0.9) !important;
+        background: #f1f5f9 !important;
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+        border: 1px solid #d8e2f0 !important;
         box-shadow: 0 24px 60px rgba(15, 23, 42, 0.24) !important;
-        color: #0f172a !important;
+        color: #0b1d3a !important;
     }
     html.gray-glass-theme .rm-body {
         background: transparent !important;
     }
     html.gray-glass-theme .rm-header,
     html.gray-glass-theme .rm-footer {
-        background: rgba(255, 255, 255, 0.6) !important;
-        border-color: rgba(226, 232, 240, 0.85) !important;
+        background: transparent !important;
+        border-color: #e2e8f0 !important;
     }
     html.gray-glass-theme .rm-meter-box,
     html.gray-glass-theme .rm-factor-card {
-        background: rgba(255, 255, 255, 0.82) !important;
-        border: 1px solid rgba(255, 255, 255, 0.95) !important;
+        background: #ffffff !important;
+        border: 1px solid #e2e8f0 !important;
         box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
     }
     html.gray-glass-theme .rm-formula-box {
-        background: rgba(255, 255, 255, 0.55) !important;
-        border: 1px solid rgba(203, 213, 225, 0.85) !important;
+        background: #ffffff !important;
+        border: 1px solid #cbd5e1 !important;
         color: #334155 !important;
     }
     html.gray-glass-theme .rm-title,

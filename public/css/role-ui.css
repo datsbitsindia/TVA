@@ -1917,8 +1917,6 @@ html.gray-glass-theme body .sidebar nav a.active i {
 html.gray-glass-theme body .panel,
 html.gray-glass-theme body .stat,
 html.gray-glass-theme body .ui-panel,
-html.gray-glass-theme body .modal-card,
-html.gray-glass-theme body .modal-content,
 html.gray-glass-theme body .task-detail-card,
 html.gray-glass-theme body .project-hero,
 html.gray-glass-theme body .compact-filter,
@@ -2228,6 +2226,20 @@ html.gray-glass-theme body .task-desc-box p,
 html.gray-glass-theme body .task-info-grid b,
 html.gray-glass-theme body .task-info-grid div b {
     color: #0F172A !important;
+}
+
+/* Soft Light Gray Popups/Modals Across Light & Gray Glass Themes (Matching Mobile APK) */
+html:not(.dark-theme) body .modal-card,
+html:not(.dark-theme) body .modal-content,
+html:not(.dark-theme) body #task-modal .modal-card,
+html:not(.dark-theme) body .tva-add-modal-card {
+    background: #f1f5f9 !important;
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    border: 1px solid #d8e2f0 !important;
+    border-radius: 18px !important;
+    box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28) !important;
+    color: #0b1d3a !important;
 }
 
 
