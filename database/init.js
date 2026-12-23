@@ -501,7 +501,19 @@ async function addStandardAuditColumns() {
     definitions[`${prefix}daily_routines`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
     definitions[`${prefix}daily_routine_logs`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
     definitions[`${prefix}comments`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
-    definitions[`${prefix}attachments`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
+    definitions[`${prefix}attachments`] = [
+        ['comment_id', 'INT NULL'],
+        ['file_type', "VARCHAR(20) NOT NULL DEFAULT 'document'"],
+        ['mime_type', 'VARCHAR(120) NULL'],
+        ['file_size', 'BIGINT NOT NULL DEFAULT 0'],
+        ['storage_provider', "VARCHAR(30) NOT NULL DEFAULT 'local'"],
+        ['cloudinary_public_id', 'VARCHAR(255) NULL'],
+        ['cloudinary_url', 'TEXT NULL'],
+        ['is_hd', 'TINYINT(1) NOT NULL DEFAULT 0'],
+        ['created_by', 'INT NULL'],
+        ['updated_by', 'INT NULL'],
+        ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']
+    ];
     definitions[`${prefix}notifications`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
 
     for (const [table, columns] of Object.entries(definitions)) {

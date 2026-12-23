@@ -1,4 +1,6 @@
 const path = require('path');
+const fs = require('fs');
+const { Readable } = require('stream');
 const {
     db,
     createTaskAtomic
@@ -8,6 +10,7 @@ const notifications = require('../services/notificationService');
 const routineService = require('../services/routineService');
 const escalationService = require('../services/escalationService');
 const departmentAccessService = require('../services/departmentAccessService');
+const cloudinaryService = require('../services/cloudinaryService');
 const config = require('../config');
 
 const baseQuery = `
@@ -343,8 +346,21 @@ exports.detail = async (req, res) => {
     if (!task || !(await canView(req.session.user, task))) {
         return res.redirect('/tasks?error=deleted');
     }
-    const comments = await db.prepare('SELECT c.*,u.name FROM comments c JOIN users u ON u.id=c.user_id WHERE task_id=? ORDER BY c.created_at').all(task.id);
-    const attachments = await db.prepare('SELECT * FROM attachments WHERE task_id=? ORDER BY created_at DESC').all(task.id);
+    const rawComments = await db.prepare('SELECT c.*,u.name FROM comments c JOIN users u ON u.id=c.user_id WHERE task_id=? ORDER BY c.created_at').all(task.id);
+    const rawAttachments = await db.prepare('SELECT id, task_id, comment_id, original_name, file_type, mime_type, file_size, is_hd, created_at FROM attachments WHERE task_id=? ORDER BY id ASC').all(task.id);
+    const attachmentsByComment = new Map();
+    for (const att of rawAttachments) {
+        if (att.comment_id) {
+            const cid = Number(att.comment_id);
+            if (!attachmentsByComment.has(cid)) attachmentsByComment.set(cid, []);
+            attachmentsByComment.get(cid).push(att);
+        }
+    }
+    const comments = rawComments.map(c => ({
+        ...c,
+        attachments: attachmentsByComment.get(Number(c.id)) || []
+    }));
+    const attachments = rawAttachments;
     const rawEmployees = await db.prepare("SELECT u.id, u.name, u.email, COALESCE(NULLIF(d.name, ''), u.department, '') AS department, COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation, u.role FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN designations des ON des.id = u.designation_id WHERE u.role='employee' AND u.active=1 AND (u.organization_id=? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY u.name").all(orgId, orgId);
     const rawManagers = await db.prepare("SELECT u.id, u.name, u.email, COALESCE(NULLIF(d.name, ''), u.department, '') AS department, COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation, u.role FROM users u LEFT JOIN departments d ON d.id = u.department_id LEFT JOIN designations des ON des.id = u.designation_id WHERE u.role='manager' AND u.active=1 AND (u.organization_id=? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY u.name").all(orgId, orgId);
     const deptScope = await departmentAccessService.getUserDepartmentScope(orgId, req.session.user);
@@ -400,6 +416,7 @@ exports.detail = async (req, res) => {
         task,
         comments,
         attachments,
+        cloudinaryConfigured: cloudinaryService.isConfigured(),
         employees,
         managers,
         deptScope,
@@ -907,49 +924,192 @@ exports.verify = async (req, res) => {
     }
 };
 
+const cleanupTempFiles = (files) => {
+    for (const f of files || []) {
+        if (f && f.path) {
+            try { fs.unlinkSync(f.path); } catch (e) {}
+        }
+    }
+};
+
 exports.comment = async (req, res) => {
-    const task = await db.prepare('SELECT * FROM tasks WHERE id=?').get(req.params.id);
-    const message = String(req.body.message || '').trim();
-    if (!task || !(await canView(req.session.user, task)) || !message) return res.status(403).render('error', {
-        message: 'Not allowed'
-    });
-    const result = await db.prepare('INSERT INTO comments(task_id,user_id,message) VALUES(?,?,?)').run(task.id, req.session.user.id, message);
-    await activity.log(req.session.user.id, 'Comment Added', task.title);
-    // Notify everyone on the task (creator + all assignees) except the person who commented
-    const commenterId = Number(req.session.user.id);
-    const notifyIds = new Set();
-    if (Number(task.created_by) !== commenterId) notifyIds.add(Number(task.created_by));
-    String(task.assigned_to || '').split(',').map(x => Number(x.trim())).filter(Boolean).forEach(uid => {
-        if (uid !== commenterId) notifyIds.add(uid);
-    });
-    if (notifyIds.size > 0) {
-        await notifications.notify([...notifyIds].join(','), `New comment on: ${task.title}`, `/tasks/${task.id}`);
-    }
+    const files = Array.isArray(req.files) ? req.files : (req.file ? [req.file] : []);
+    const wantsJson = req.xhr || req.headers['x-requested-with'] === 'XMLHttpRequest' || (req.headers.accept && req.headers.accept.includes('application/json'));
+    const failComment = (status, errorMsg) => {
+        if (wantsJson) return res.status(status).json({ success: false, error: errorMsg });
+        return res.status(status).render('error', { message: errorMsg });
+    };
 
-    if (req.xhr || req.headers['x-requested-with'] === 'XMLHttpRequest' || (req.headers.accept && req.headers.accept.includes('application/json'))) {
-        return res.json({
-            success: true,
-            comment: {
-                id: result.lastInsertRowid,
-                user_id: req.session.user.id,
-                name: req.session.user.name,
-                message: message,
-                created_at: new Date()
-            }
+    try {
+        const task = await db.prepare('SELECT * FROM tasks WHERE id=?').get(req.params.id);
+        const message = String(req.body.message || '').trim();
+        if (!task || !(await canView(req.session.user, task))) {
+            return failComment(403, 'Not allowed');
+        }
+        if (!message && !files.length) {
+            return failComment(400, 'Please write a message or attach a file.');
+        }
+
+        // Validate all attachments before uploading any
+        for (const f of files) {
+            cloudinaryService.classifyAndValidateFile(f);
+        }
+
+        const isHd = ['1', 'true', 'yes', 'on'].includes(String(req.body.is_hd || '').trim().toLowerCase());
+        const orgId = task.organization_id || req.session.user.organization_id || 1;
+        const uploadedAssets = [];
+
+        for (const f of files) {
+            const uploaded = await cloudinaryService.uploadTaskAttachment(f, {
+                orgId,
+                taskId: task.id,
+                isHd
+            });
+            uploadedAssets.push({ file: f, uploaded });
+        }
+
+        const result = await db.prepare('INSERT INTO comments(task_id,user_id,message) VALUES(?,?,?)')
+            .run(task.id, req.session.user.id, message);
+        const commentId = result.lastInsertRowid;
+
+        const savedAttachments = [];
+        for (const { file, uploaded } of uploadedAssets) {
+            const attRes = await db.prepare(`
+                INSERT INTO attachments(
+                    task_id, comment_id, user_id, original_name, stored_name,
+                    file_type, mime_type, file_size, storage_provider,
+                    cloudinary_public_id, cloudinary_url, is_hd
+                ) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+            `).run(
+                task.id,
+                commentId,
+                req.session.user.id,
+                file.originalname,
+                uploaded.publicId,
+                uploaded.fileType,
+                uploaded.mimeType,
+                uploaded.fileSize,
+                'cloudinary',
+                uploaded.publicId,
+                uploaded.url,
+                uploaded.isHd
+            );
+            savedAttachments.push({
+                id: attRes.lastInsertRowid,
+                task_id: task.id,
+                comment_id: commentId,
+                original_name: file.originalname,
+                file_type: uploaded.fileType,
+                mime_type: uploaded.mimeType,
+                file_size: uploaded.fileSize,
+                is_hd: uploaded.isHd
+            });
+        }
+
+        await activity.log(req.session.user.id, 'Comment Added', task.title);
+
+        const commenterId = Number(req.session.user.id);
+        const notifyIds = new Set();
+        if (Number(task.created_by) !== commenterId) notifyIds.add(Number(task.created_by));
+        String(task.assigned_to || '').split(',').map(x => Number(x.trim())).filter(Boolean).forEach(uid => {
+            if (uid !== commenterId) notifyIds.add(uid);
         });
-    }
+        if (notifyIds.size > 0) {
+            const notifText = files.length
+                ? `New update (${files.length} attachment${files.length > 1 ? 's' : ''}) on: ${task.title}`
+                : `New comment on: ${task.title}`;
+            await notifications.notify([...notifyIds].join(','), notifText, `/tasks/${task.id}`);
+        }
 
-    res.redirect(`/tasks/${task.id}?success=comment`);
+        if (wantsJson) {
+            return res.json({
+                success: true,
+                comment: {
+                    id: commentId,
+                    user_id: req.session.user.id,
+                    name: req.session.user.name,
+                    message,
+                    attachments: savedAttachments,
+                    created_at: new Date()
+                }
+            });
+        }
+
+        res.redirect(`/tasks/${task.id}?success=comment`);
+    } catch (err) {
+        console.error('Task comment/upload error:', err);
+        return failComment(400, err.message || 'Failed to post update.');
+    } finally {
+        cleanupTempFiles(files);
+    }
 };
 
 
 exports.upload = async (req, res) => {
-    const task = await db.prepare('SELECT * FROM tasks WHERE id=?').get(req.params.id);
-    if (!task || !(await canView(req.session.user, task)) || !req.file) return res.status(400).render('error', {
-        message: 'Upload failed'
-    });
-    await db.prepare('INSERT INTO attachments(task_id,user_id,original_name,stored_name) VALUES(?,?,?,?)').run(task.id, req.session.user.id, req.file.originalname, req.file.filename);
-    res.redirect(`/tasks/${task.id}?success=comment`);
+    const files = req.file ? [req.file] : [];
+    try {
+        const task = await db.prepare('SELECT * FROM tasks WHERE id=?').get(req.params.id);
+        if (!task || !(await canView(req.session.user, task)) || !req.file) {
+            return res.status(400).render('error', { message: 'Upload failed' });
+        }
+        const isHd = ['1', 'true', 'yes', 'on'].includes(String(req.body.is_hd || '').trim().toLowerCase());
+        const uploaded = await cloudinaryService.uploadTaskAttachment(req.file, {
+            orgId: task.organization_id || req.session.user.organization_id || 1,
+            taskId: task.id,
+            isHd
+        });
+        await db.prepare(`
+            INSERT INTO attachments(
+                task_id, user_id, original_name, stored_name,
+                file_type, mime_type, file_size, storage_provider,
+                cloudinary_public_id, cloudinary_url, is_hd
+            ) VALUES(?,?,?,?,?,?,?,?,?,?,?)
+        `).run(
+            task.id,
+            req.session.user.id,
+            req.file.originalname,
+            uploaded.publicId,
+            uploaded.fileType,
+            uploaded.mimeType,
+            uploaded.fileSize,
+            'cloudinary',
+            uploaded.publicId,
+            uploaded.url,
+            uploaded.isHd
+        );
+        res.redirect(`/tasks/${task.id}?success=comment`);
+    } catch (err) {
+        console.error('Task upload error:', err);
+        return res.status(400).render('error', { message: err.message || 'Upload failed' });
+    } finally {
+        cleanupTempFiles(files);
+    }
+};
+
+const EXT_MIME_MAP = {
+    '.pdf': 'application/pdf',
+    '.png': 'image/png',
+    '.jpg': 'image/jpeg',
+    '.jpeg': 'image/jpeg',
+    '.webp': 'image/webp',
+    '.gif': 'image/gif',
+    '.bmp': 'image/bmp',
+    '.mp4': 'video/mp4',
+    '.mov': 'video/quicktime',
+    '.webm': 'video/webm',
+    '.m4v': 'video/x-m4v',
+    '.mkv': 'video/x-matroska',
+    '.avi': 'video/x-msvideo',
+    '.doc': 'application/msword',
+    '.docx': 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    '.xls': 'application/vnd.ms-excel',
+    '.xlsx': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+    '.ppt': 'application/vnd.ms-powerpoint',
+    '.pptx': 'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+    '.csv': 'text/csv',
+    '.txt': 'text/plain',
+    '.zip': 'application/zip',
+    '.rar': 'application/vnd.rar'
 };
 
 exports.download = async (req, res) => {
@@ -959,6 +1119,52 @@ exports.download = async (req, res) => {
     if (!task || !(await canView(req.session.user, task))) return res.status(404).render('error', {
         message: 'File not found'
     });
+
+    if (attachment.storage_provider === 'cloudinary' && (attachment.cloudinary_url || attachment.cloudinary_public_id)) {
+        try {
+            const fetchHeaders = {};
+            if (req.headers.range) fetchHeaders.Range = req.headers.range;
+
+            const primaryUrl = cloudinaryService.getFetchUrl(attachment);
+            let upstream = primaryUrl ? await fetch(primaryUrl, { headers: fetchHeaders }) : null;
+
+            if (!upstream || !upstream.ok) {
+                const signedUrl = cloudinaryService.getSignedDownloadUrl(attachment);
+                if (signedUrl && signedUrl !== primaryUrl) {
+                    upstream = await fetch(signedUrl, { headers: fetchHeaders });
+                }
+            }
+
+            if (!upstream || !upstream.ok) {
+                return res.status(502).render('error', { message: 'Unable to load attachment right now.' });
+            }
+
+            const ext = path.extname(attachment.original_name || '').toLowerCase();
+            const resolvedMime = attachment.mime_type || EXT_MIME_MAP[ext] || upstream.headers.get('content-type') || 'application/octet-stream';
+            const safeName = String(attachment.original_name || 'attachment').replace(/["\r\n]/g, '_');
+            const isDownload = req.query.download === '1';
+
+            res.status(upstream.status === 206 ? 206 : 200);
+            res.setHeader('Content-Type', resolvedMime);
+            res.setHeader('Content-Disposition', `${isDownload ? 'attachment' : 'inline'}; filename="${safeName}"`);
+            res.setHeader('Cache-Control', 'private, max-age=3600');
+
+            for (const h of ['content-length', 'content-range', 'accept-ranges']) {
+                const val = upstream.headers.get(h);
+                if (val) res.setHeader(h, val);
+            }
+
+            if (upstream.body && typeof Readable.fromWeb === 'function') {
+                return Readable.fromWeb(upstream.body).pipe(res);
+            }
+            const arrayBuf = await upstream.arrayBuffer();
+            return res.send(Buffer.from(arrayBuf));
+        } catch (e) {
+            console.error('Attachment proxy stream error:', e.message);
+            return res.status(502).render('error', { message: 'Unable to load attachment right now.' });
+        }
+    }
+
     res.download(path.join(config.uploadDir, attachment.stored_name), attachment.original_name);
 };
 
@@ -982,7 +1188,15 @@ exports.remove = async (req, res) => {
         return res.status(403).render('error', { message: 'Only the task creator, manager, or assigned user can delete this task.' });
     }
 
-    // Delete comments, attachments & assignees
+    // Delete comments, attachments (including Cloudinary assets) & assignees
+    const taskAttachments = await db.prepare('SELECT cloudinary_public_id, file_type, storage_provider, stored_name FROM attachments WHERE task_id=?').all(taskId);
+    for (const att of taskAttachments) {
+        if (att.storage_provider === 'cloudinary' && att.cloudinary_public_id) {
+            await cloudinaryService.deleteAsset(att.cloudinary_public_id, att.file_type);
+        } else if (att.stored_name) {
+            try { fs.unlinkSync(path.join(config.uploadDir, att.stored_name)); } catch (e) {}
+        }
+    }
     await db.prepare('DELETE FROM task_assignees WHERE task_id=?').run(taskId);
     await db.prepare('DELETE FROM comments WHERE task_id=?').run(taskId);
     await db.prepare('DELETE FROM attachments WHERE task_id=?').run(taskId);

@@ -13,6 +13,11 @@ module.exports = {
     root,
     tablePrefix: process.env.TABLE_PREFIX || 'tva_',
     uploadDir: process.env.DATAEVOL_DATA_DIR ? path.join(process.env.DATAEVOL_DATA_DIR, 'uploads') : path.join(root, 'uploads'),
+    cloudinary: {
+        cloudName: (process.env.CLOUDINARY_CLOUD_NAME || '').trim(),
+        apiKey: (process.env.CLOUDINARY_API_KEY || '').trim(),
+        apiSecret: (process.env.CLOUDINARY_API_SECRET || '').trim()
+    },
     mysql: {
         host: process.env.DB_HOST || 'localhost',
         port: Number(process.env.DB_PORT) || 3306,

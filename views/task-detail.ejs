@@ -331,19 +331,79 @@
 
 </section>
 
-<section class="panel whatsapp-chat-panel">
+<section class="panel whatsapp-chat-panel" id="task-chat-panel">
     <div class="chat-header">
         <i class="fa-solid fa-comments"></i>
         <h3>Updates & Discussion</h3>
         <span class="badge-count"><%= comments.length %> updates</span>
     </div>
+    <%
+        const fmtFileBytes = (b) => {
+            const bytes = Number(b || 0);
+            if (!bytes) return '';
+            if (bytes < 1024) return bytes + ' B';
+            if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+            return (bytes / (1024 * 1024)).toFixed(2) + ' MB';
+        };
+        const getDocIconClass = (name) => {
+            const n = String(name || '').toLowerCase();
+            if (n.endsWith('.pdf')) return 'fa-solid fa-file-pdf';
+            if (n.endsWith('.xls') || n.endsWith('.xlsx') || n.endsWith('.csv')) return 'fa-solid fa-file-excel';
+            if (n.endsWith('.doc') || n.endsWith('.docx')) return 'fa-solid fa-file-word';
+            if (n.endsWith('.zip') || n.endsWith('.rar')) return 'fa-solid fa-file-zipper';
+            return 'fa-solid fa-file-lines';
+        };
+    %>
     <div class="chat-messages-container" id="chat-messages-box">
         <% comments.forEach(c => { %>
             <div class="chat-bubble <%= c.user_id === user.id ? 'outgoing' : 'incoming' %>" data-comment-id="<%= c.id %>">
                 <% if(c.user_id !== user.id){ %>
                     <span class="sender-name"><%= c.name %></span>
                 <% } %>
-                <p class="message-text"><%- renderFormattedMessage(c.message) %></p>
+                <% if (c.attachments && c.attachments.length) { %>
+                    <div class="chat-attachments-list">
+                        <% c.attachments.forEach(att => {
+                            const attViewUrl = '/attachments/' + att.id;
+                            const attDlUrl = '/attachments/' + att.id + '?download=1';
+                        %>
+                            <% if (att.file_type === 'image') { %>
+                                <div class="chat-media-img-wrap">
+                                    <img src="<%= attViewUrl %>" alt="<%= att.original_name %>" loading="lazy" class="chat-media-img" onclick="openChatImageLightbox('<%= attViewUrl %>', '<%= att.original_name.replace(/'/g, "\\'") %>', '<%= attDlUrl %>')">
+                                    <div class="chat-media-overlay-bar">
+                                        <span>
+                                            <% if (att.is_hd) { %><span class="chat-hd-chip">HD</span> <% } %>
+                                            <%= fmtFileBytes(att.file_size) %>
+                                        </span>
+                                        <a href="<%= attDlUrl %>" class="chat-media-dl-link" title="Download Photo"><i class="fa-solid fa-download"></i> Save</a>
+                                    </div>
+                                </div>
+                            <% } else if (att.file_type === 'video') { %>
+                                <div class="chat-media-video-wrap">
+                                    <video controls preload="metadata" src="<%= attViewUrl %>" class="chat-media-video"></video>
+                                    <div class="chat-media-overlay-bar">
+                                        <span>
+                                            <% if (att.is_hd) { %><span class="chat-hd-chip">HD</span> <% } %>
+                                            <%= fmtFileBytes(att.file_size) %>
+                                        </span>
+                                        <a href="<%= attDlUrl %>" class="chat-media-dl-link" title="Download Video"><i class="fa-solid fa-download"></i> Save</a>
+                                    </div>
+                                </div>
+                            <% } else { %>
+                                <a href="<%= attDlUrl %>" class="chat-doc-card" title="Download <%= att.original_name %>">
+                                    <div class="chat-doc-icon"><i class="<%= getDocIconClass(att.original_name) %>"></i></div>
+                                    <div class="chat-doc-info">
+                                        <div class="chat-doc-name"><%= att.original_name %></div>
+                                        <div class="chat-doc-meta"><%= fmtFileBytes(att.file_size) || 'Document' %></div>
+                                    </div>
+                                    <i class="fa-solid fa-download" style="color:#3b82f6; font-size:13px;"></i>
+                                </a>
+                            <% } %>
+                        <% }) %>
+                    </div>
+                <% } %>
+                <% if (c.message && c.message.trim()) { %>
+                    <p class="message-text"><%- renderFormattedMessage(c.message) %></p>
+                <% } %>
                 <div class="message-meta">
                     <time><%= formatDateTime(c.created_at) %></time>
                     <% if(c.user_id === user.id){ %>
@@ -356,11 +416,44 @@
             <p class="empty-chat">No updates posted yet. Be the first to post an update!</p>
         <% } %>
     </div>
-    <form action="/tasks/<%= task.id %>/comment" method="post" class="chat-input-form">
-        <textarea name="message" required placeholder="Write an update... (Use @ to tag team members)"></textarea>
+
+    <div class="chat-attachment-tray" id="chat-attachment-tray">
+        <div class="chat-tray-top">
+            <span class="chat-tray-meta" id="chat-tray-meta">0 files selected</span>
+            <button type="button" id="chat-hd-toggle" class="chat-hd-toggle" style="display:none;" title="Toggle HD">
+                <i class="fa-solid fa-wand-magic-sparkles"></i> <span id="chat-hd-label">HD: OFF</span>
+            </button>
+        </div>
+        <div class="chat-attachment-queue" id="chat-attachment-queue"></div>
+        <div class="chat-upload-progress" id="chat-upload-progress">
+            <div class="chat-progress-track"><div class="chat-progress-fill" id="chat-progress-fill"></div></div>
+            <span class="chat-progress-text" id="chat-progress-text">Uploading... 0%</span>
+        </div>
+    </div>
+
+    <form action="/tasks/<%= task.id %>/comment" method="post" enctype="multipart/form-data" class="chat-input-form">
+        <input type="file" id="chat-file-input" multiple accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.csv,.txt,.zip,.rar" style="display:none;">
+        <button type="button" id="chat-attach-btn" class="chat-attach-btn" title="Attach Photo (10MB), Video (50MB), Document (10MB)">
+            <i class="fa-solid fa-paperclip"></i>
+        </button>
+        <textarea name="message" placeholder="Write an update or attach photo/video/doc... (Use @ to tag)"></textarea>
         <button class="btn primary send-btn" title="Post Update"><i class="fa-solid fa-paper-plane"></i></button>
     </form>
 </section>
+
+<!-- Chat Photo Lightbox -->
+<div class="modal" id="chat-image-lightbox" style="z-index:9999999;">
+    <div class="modal-card" style="max-width:860px; width:94%; padding:14px; text-align:center;">
+        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:10px;">
+            <b id="lightbox-img-title" style="font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo Preview</b>
+            <div style="display:flex; align-items:center; gap:8px;">
+                <a id="lightbox-dl-link" href="#" class="btn btn-sm primary"><i class="fa-solid fa-download"></i> Download</a>
+                <button type="button" class="modal-close" style="position:static;" data-close>&times;</button>
+            </div>
+        </div>
+        <img id="lightbox-img-el" src="" alt="Preview" style="max-width:100%; max-height:75vh; border-radius:12px; object-fit:contain; background:#0f172a;">
+    </div>
+</div>
 
 <!-- Forward Task Modal -->
 <div class="modal" id="forward-task-modal">
@@ -770,10 +863,250 @@ window.addEventListener('DOMContentLoaded', () => {
         });
     }
 
+    const chatPanel = document.getElementById('task-chat-panel');
     const chatForm = document.querySelector('.chat-input-form');
     if (chatForm) {
         const textarea = chatForm.querySelector('textarea');
+        const fileInput = document.getElementById('chat-file-input');
+        const attachBtn = document.getElementById('chat-attach-btn');
+        const trayEl = document.getElementById('chat-attachment-tray');
+        const trayMetaEl = document.getElementById('chat-tray-meta');
+        const queueEl = document.getElementById('chat-attachment-queue');
+        const hdToggleBtn = document.getElementById('chat-hd-toggle');
+        const hdLabelEl = document.getElementById('chat-hd-label');
+        const progressEl = document.getElementById('chat-upload-progress');
+        const progressFillEl = document.getElementById('chat-progress-fill');
+        const progressTextEl = document.getElementById('chat-progress-text');
+
+        // Queued items: { id, rawFile, uploadFile, fileType, origSize, uploadSize, thumbUrl }
+        let queuedFiles = [];
+        let isHdMode = false;
+
+        const MB = 1024 * 1024;
+        const IMG_RE = /\.(png|jpe?g|webp|gif|bmp)$/i;
+        const VID_RE = /\.(mp4|mov|webm|m4v|mkv|avi)$/i;
+        const DOC_RE = /\.(pdf|docx?|xlsx?|pptx?|csv|txt|zip|rar)$/i;
+
+        function fmtBytes(b) {
+            const n = Number(b || 0);
+            if (!n) return '0 B';
+            if (n < 1024) return n + ' B';
+            if (n < MB) return (n / 1024).toFixed(1) + ' KB';
+            return (n / MB).toFixed(2) + ' MB';
+        }
+
+        function escHtml(s) {
+            return String(s || '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+        }
+
+        function notifyChatErr(msg) {
+            if (typeof showToast === 'function') showToast(msg, 'error');
+            else alert(msg);
+        }
+
+        function detectType(file) {
+            const name = file.name || '';
+            const mime = String(file.type || '').toLowerCase();
+            if (IMG_RE.test(name) || mime.startsWith('image/')) return 'image';
+            if (VID_RE.test(name) || mime.startsWith('video/')) return 'video';
+            if (DOC_RE.test(name)) return 'document';
+            return null;
+        }
+
+        async function compressImageIfNeeded(file) {
+            const ext = (file.name || '').toLowerCase();
+            if (ext.endsWith('.gif') || file.size <= 300 * 1024) return file;
+            return new Promise((resolve) => {
+                const url = URL.createObjectURL(file);
+                const img = new Image();
+                img.onload = () => {
+                    try {
+                        URL.revokeObjectURL(url);
+                        const MAX_DIM = 1920;
+                        let w = img.naturalWidth || img.width;
+                        let h = img.naturalHeight || img.height;
+                        if (w > MAX_DIM || h > MAX_DIM) {
+                            const ratio = Math.min(MAX_DIM / w, MAX_DIM / h);
+                            w = Math.round(w * ratio);
+                            h = Math.round(h * ratio);
+                        }
+                        const canvas = document.createElement('canvas');
+                        canvas.width = w;
+                        canvas.height = h;
+                        const ctx = canvas.getContext('2d');
+                        ctx.drawImage(img, 0, 0, w, h);
+                        const outMime = ext.endsWith('.webp') ? 'image/webp' : 'image/jpeg';
+                        canvas.toBlob((blob) => {
+                            if (!blob || blob.size >= file.size * 0.92) {
+                                resolve(file);
+                                return;
+                            }
+                            const outExt = outMime === 'image/webp' ? '.webp' : '.jpg';
+                            const baseName = (file.name || 'photo').replace(/\.[^.]+$/, '');
+                            const compressedFile = new File([blob], baseName + outExt, { type: outMime, lastModified: Date.now() });
+                            resolve(compressedFile);
+                        }, outMime, 0.82);
+                    } catch (err) {
+                        resolve(file);
+                    }
+                };
+                img.onerror = () => {
+                    URL.revokeObjectURL(url);
+                    resolve(file);
+                };
+                img.src = url;
+            });
+        }
+
+        async function syncCompressionForQueue() {
+            for (const item of queuedFiles) {
+                if (item.fileType === 'image') {
+                    if (isHdMode) {
+                        item.uploadFile = item.rawFile;
+                        item.uploadSize = item.origSize;
+                    } else {
+                        item.uploadFile = await compressImageIfNeeded(item.rawFile);
+                        item.uploadSize = item.uploadFile.size;
+                    }
+                }
+            }
+            renderQueue();
+        }
+
+        function renderQueue() {
+            if (!queuedFiles.length) {
+                trayEl.style.display = 'none';
+                queueEl.innerHTML = '';
+                return;
+            }
+            trayEl.style.display = 'flex';
+            const hasMedia = queuedFiles.some(q => q.fileType === 'image' || q.fileType === 'video');
+            if (hdToggleBtn) {
+                hdToggleBtn.style.display = hasMedia ? 'inline-flex' : 'none';
+                hdToggleBtn.classList.toggle('active', isHdMode);
+                if (hdLabelEl) {
+                    hdLabelEl.textContent = isHdMode ? 'HD: ON' : 'HD: OFF';
+                }
+            }
+            trayMetaEl.textContent = `${queuedFiles.length} file${queuedFiles.length > 1 ? 's' : ''} attached (max 5)`;
+
+            queueEl.innerHTML = queuedFiles.map(item => {
+                const sizeText = fmtBytes(item.origSize);
+                const iconCls = item.fileType === 'video' ? 'fa-solid fa-film'
+                    : (item.rawFile.name.toLowerCase().endsWith('.pdf') ? 'fa-solid fa-file-pdf' : 'fa-solid fa-file-lines');
+                const mediaHtml = item.thumbUrl
+                    ? `<img src="${item.thumbUrl}" class="chat-queue-thumb" alt="thumb">`
+                    : `<div class="chat-queue-icon"><i class="${iconCls}"></i></div>`;
+                return `
+                    <div class="chat-queue-item" data-qid="${item.id}">
+                        ${mediaHtml}
+                        <div class="chat-queue-info">
+                            <div class="chat-queue-name" title="${escHtml(item.rawFile.name)}">${escHtml(item.rawFile.name)}</div>
+                            <div class="chat-queue-size">${sizeText}${isHdMode && (item.fileType === 'image' || item.fileType === 'video') ? ' · HD' : ''}</div>
+                        </div>
+                        <button type="button" class="chat-queue-remove" data-remove-qid="${item.id}" title="Remove">&times;</button>
+                    </div>
+                `;
+            }).join('');
+
+            queueEl.querySelectorAll('[data-remove-qid]').forEach(rmBtn => {
+                rmBtn.addEventListener('click', () => {
+                    const qid = rmBtn.getAttribute('data-remove-qid');
+                    const target = queuedFiles.find(x => x.id === qid);
+                    if (target && target.thumbUrl) {
+                        try { URL.revokeObjectURL(target.thumbUrl); } catch (e) {}
+                    }
+                    queuedFiles = queuedFiles.filter(x => x.id !== qid);
+                    renderQueue();
+                });
+            });
+        }
+
+        async function addFilesToQueue(fileList) {
+            const incoming = Array.from(fileList || []);
+            for (const f of incoming) {
+                if (queuedFiles.length >= 5) {
+                    notifyChatErr('Maximum 5 files can be attached per message.');
+                    break;
+                }
+                const fType = detectType(f);
+                if (!fType) {
+                    notifyChatErr(`Unsupported file "${f.name}". Allowed: Photos (10MB), Videos (50MB), Docs (10MB).`);
+                    continue;
+                }
+                if (fType === 'image' && f.size > 10 * MB) {
+                    notifyChatErr(`Photo "${f.name}" exceeds 10 MB limit.`);
+                    continue;
+                }
+                if (fType === 'document' && f.size > 10 * MB) {
+                    notifyChatErr(`Document "${f.name}" exceeds 10 MB limit.`);
+                    continue;
+                }
+                if (fType === 'video' && f.size > 50 * MB) {
+                    notifyChatErr(`Video "${f.name}" exceeds 50 MB limit.`);
+                    continue;
+                }
+                let uploadFile = f;
+                if (fType === 'image' && !isHdMode) {
+                    uploadFile = await compressImageIfNeeded(f);
+                }
+                const thumbUrl = fType === 'image' ? URL.createObjectURL(f) : null;
+                queuedFiles.push({
+                    id: Math.random().toString(36).slice(2),
+                    rawFile: f,
+                    uploadFile,
+                    fileType: fType,
+                    origSize: f.size,
+                    uploadSize: uploadFile.size,
+                    thumbUrl
+                });
+            }
+            renderQueue();
+        }
+
+        if (attachBtn && fileInput) {
+            attachBtn.addEventListener('click', () => fileInput.click());
+            fileInput.addEventListener('change', async () => {
+                if (fileInput.files && fileInput.files.length) {
+                    await addFilesToQueue(fileInput.files);
+                    fileInput.value = '';
+                }
+            });
+        }
+
+        if (hdToggleBtn) {
+            hdToggleBtn.addEventListener('click', async () => {
+                isHdMode = !isHdMode;
+                await syncCompressionForQueue();
+            });
+        }
+
+        if (chatPanel) {
+            chatPanel.addEventListener('dragover', (e) => {
+                e.preventDefault();
+                chatPanel.classList.add('drag-over');
+            });
+            chatPanel.addEventListener('dragleave', () => {
+                chatPanel.classList.remove('drag-over');
+            });
+            chatPanel.addEventListener('drop', async (e) => {
+                e.preventDefault();
+                chatPanel.classList.remove('drag-over');
+                if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+                    await addFilesToQueue(e.dataTransfer.files);
+                }
+            });
+        }
+
         if (textarea) {
+            textarea.addEventListener('paste', async (e) => {
+                const items = (e.clipboardData && e.clipboardData.items) ? Array.from(e.clipboardData.items) : [];
+                const pastedFiles = items.filter(it => it.kind === 'file').map(it => it.getAsFile()).filter(Boolean);
+                if (pastedFiles.length) {
+                    await addFilesToQueue(pastedFiles);
+                }
+            });
+
             textarea.addEventListener('keydown', (e) => {
                 const dropdown = chatForm.querySelector('.mention-dropdown');
                 if (dropdown && dropdown.style.display === 'block') {
@@ -784,7 +1117,7 @@ window.addEventListener('DOMContentLoaded', () => {
 
                 if (e.key === 'Enter' && !e.shiftKey) {
                     e.preventDefault();
-                    if (textarea.value.trim()) {
+                    if (textarea.value.trim() || queuedFiles.length > 0) {
                         if (chatForm.requestSubmit) {
                             chatForm.requestSubmit();
                         } else {
@@ -795,29 +1128,106 @@ window.addEventListener('DOMContentLoaded', () => {
             });
         }
 
-        chatForm.addEventListener('submit', async (e) => {
+        function renderAttachmentHtml(att) {
+            const viewUrl = '/attachments/' + att.id;
+            const dlUrl = '/attachments/' + att.id + '?download=1';
+            const hdBadge = att.is_hd ? '<span class="chat-hd-chip">HD</span> ' : '';
+            if (att.file_type === 'image') {
+                return `
+                    <div class="chat-media-img-wrap">
+                        <img src="${escHtml(viewUrl)}" alt="${escHtml(att.original_name)}" loading="lazy" class="chat-media-img" data-lb-src="${escHtml(viewUrl)}" data-lb-title="${escHtml(att.original_name)}" data-lb-dl="${escHtml(dlUrl)}">
+                        <div class="chat-media-overlay-bar">
+                            <span>${hdBadge}${fmtBytes(att.file_size)}</span>
+                            <a href="${escHtml(dlUrl)}" class="chat-media-dl-link"><i class="fa-solid fa-download"></i> Save</a>
+                        </div>
+                    </div>
+                `;
+            }
+            if (att.file_type === 'video') {
+                return `
+                    <div class="chat-media-video-wrap">
+                        <video controls preload="metadata" src="${escHtml(viewUrl)}" class="chat-media-video"></video>
+                        <div class="chat-media-overlay-bar">
+                            <span>${hdBadge}${fmtBytes(att.file_size)}</span>
+                            <a href="${escHtml(dlUrl)}" class="chat-media-dl-link"><i class="fa-solid fa-download"></i> Save</a>
+                        </div>
+                    </div>
+                `;
+            }
+            const lower = String(att.original_name || '').toLowerCase();
+            const docIcon = lower.endsWith('.pdf') ? 'fa-solid fa-file-pdf'
+                : (lower.endsWith('.xls') || lower.endsWith('.xlsx') || lower.endsWith('.csv')) ? 'fa-solid fa-file-excel'
+                : (lower.endsWith('.doc') || lower.endsWith('.docx')) ? 'fa-solid fa-file-word'
+                : (lower.endsWith('.zip') || lower.endsWith('.rar')) ? 'fa-solid fa-file-zipper'
+                : 'fa-solid fa-file-lines';
+            return `
+                <a href="${escHtml(dlUrl)}" class="chat-doc-card" title="Download ${escHtml(att.original_name)}">
+                    <div class="chat-doc-icon"><i class="${docIcon}"></i></div>
+                    <div class="chat-doc-info">
+                        <div class="chat-doc-name">${escHtml(att.original_name)}</div>
+                        <div class="chat-doc-meta">${fmtBytes(att.file_size) || 'Document'}</div>
+                    </div>
+                    <i class="fa-solid fa-download" style="color:#3b82f6; font-size:13px;"></i>
+                </a>
+            `;
+        }
+
+        chatForm.addEventListener('submit', (e) => {
             e.preventDefault();
-            const textarea = chatForm.querySelector('textarea');
-            const msg = textarea.value.trim();
-            if (!msg) return;
+            const msg = textarea ? textarea.value.trim() : '';
+            if (!msg && !queuedFiles.length) return;
 
             const btn = chatForm.querySelector('.send-btn');
-            btn.disabled = true;
+            if (btn) btn.disabled = true;
+            if (attachBtn) attachBtn.disabled = true;
 
-            try {
-                const formData = new FormData(chatForm);
-                const res = await fetch(chatForm.action, {
-                    method: 'POST',
-                    body: new URLSearchParams(formData),
-                    headers: {
-                        'X-Requested-With': 'XMLHttpRequest',
-                        'Content-Type': 'application/x-www-form-urlencoded'
+            const formData = new FormData();
+            formData.append('message', msg);
+            formData.append('is_hd', isHdMode ? '1' : '0');
+            for (const item of queuedFiles) {
+                formData.append('attachments', item.uploadFile, item.uploadFile.name);
+            }
+
+            if (queuedFiles.length && progressEl) {
+                progressEl.style.display = 'flex';
+                if (progressFillEl) progressFillEl.style.width = '0%';
+                if (progressTextEl) progressTextEl.textContent = 'Uploading... 0%';
+            }
+
+            const xhr = new XMLHttpRequest();
+            xhr.open('POST', chatForm.action, true);
+            xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+            xhr.setRequestHeader('Accept', 'application/json');
+
+            xhr.upload.onprogress = (ev) => {
+                if (ev.lengthComputable && queuedFiles.length && progressEl) {
+                    const pct = Math.min(99, Math.round((ev.loaded / ev.total) * 100));
+                    if (progressFillEl) progressFillEl.style.width = pct + '%';
+                    if (progressTextEl) {
+                        progressTextEl.textContent = pct >= 99
+                            ? 'Saving... please wait'
+                            : `Uploading... ${pct}%`;
                     }
-                });
+                }
+            };
 
-                const data = await res.json();
-                if (data.success && data.comment) {
-                    textarea.value = '';
+            xhr.onload = () => {
+                if (btn) btn.disabled = false;
+                if (attachBtn) attachBtn.disabled = false;
+                if (progressEl) progressEl.style.display = 'none';
+
+                let data = null;
+                try { data = JSON.parse(xhr.responseText || '{}'); } catch (ex) {}
+
+                if (xhr.status >= 200 && xhr.status < 300 && data && data.success && data.comment) {
+                    if (textarea) textarea.value = '';
+                    queuedFiles.forEach(q => {
+                        if (q.thumbUrl) { try { URL.revokeObjectURL(q.thumbUrl); } catch (ex) {} }
+                    });
+                    queuedFiles = [];
+                    isHdMode = false;
+                    renderQueue();
+
                     const box = document.getElementById('chat-messages-box');
                     const emptyNote = box?.querySelector('.empty-chat');
                     if (emptyNote) emptyNote.remove();
@@ -831,13 +1241,30 @@ window.addEventListener('DOMContentLoaded', () => {
                     if (isNaN(d.getTime())) d = new Date();
                     const timeStr = d.toLocaleString('en-GB', { day: '2-digit', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
 
+                    const attListHtml = (c.attachments && c.attachments.length)
+                        ? `<div class="chat-attachments-list">${c.attachments.map(renderAttachmentHtml).join('')}</div>`
+                        : '';
+                    const msgHtml = (c.message && c.message.trim())
+                        ? `<p class="message-text">${formatMessageMentions(c.message)}</p>`
+                        : '';
+
                     bubble.innerHTML = `
-                        <p class="message-text">${formatMessageMentions(c.message)}</p>
+                        ${attListHtml}
+                        ${msgHtml}
                         <div class="message-meta">
                             <time>${timeStr}</time>
                             <i class="fa-solid fa-check-double read-receipt"></i>
                         </div>
                     `;
+                    bubble.querySelectorAll('.chat-media-img[data-lb-src]').forEach(imgEl => {
+                        imgEl.addEventListener('click', () => {
+                            openChatImageLightbox(
+                                imgEl.getAttribute('data-lb-src'),
+                                imgEl.getAttribute('data-lb-title'),
+                                imgEl.getAttribute('data-lb-dl')
+                            );
+                        });
+                    });
                     box.appendChild(bubble);
                     box.scrollTop = box.scrollHeight;
 
@@ -847,20 +1274,36 @@ window.addEventListener('DOMContentLoaded', () => {
                         badge.textContent = `${cur + 1} updates`;
                     }
                 } else {
-                    chatForm.submit();
+                    notifyChatErr((data && data.error) ? data.error : 'Failed to upload update.');
                 }
-            } catch (err) {
-                console.error(err);
-                chatForm.submit();
-            } finally {
-                btn.disabled = false;
-            }
+            };
+
+            xhr.onerror = () => {
+                if (btn) btn.disabled = false;
+                if (attachBtn) attachBtn.disabled = false;
+                if (progressEl) progressEl.style.display = 'none';
+                notifyChatErr('Network error while uploading. Please try again.');
+            };
+
+            xhr.send(formData);
         });
 
         // Initialize @mention autocomplete dropdown system
         initTaskMentionSystem(chatForm, textarea);
     }
 });
+
+function openChatImageLightbox(src, title, dlUrl) {
+    const lb = document.getElementById('chat-image-lightbox');
+    const imgEl = document.getElementById('lightbox-img-el');
+    const titleEl = document.getElementById('lightbox-img-title');
+    const dlEl = document.getElementById('lightbox-dl-link');
+    if (!lb || !imgEl) return;
+    imgEl.src = src || '';
+    if (titleEl) titleEl.textContent = title || 'Photo Preview';
+    if (dlEl) dlEl.href = dlUrl || src || '#';
+    lb.classList.add('open');
+}
 
 function initTaskMentionSystem(chatForm, textarea) {
     if (!chatForm || !textarea) return;
