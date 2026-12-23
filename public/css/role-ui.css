@@ -1073,6 +1073,61 @@ html.dark-theme .chat-doc-meta {
     color: #94a3b8 !important;
 }
 
+/* Pure Frameless Photo Lightbox */
+.modal.chat-lightbox-overlay {
+    background: rgba(10, 15, 28, 0.88) !important;
+    backdrop-filter: blur(8px) !important;
+    -webkit-backdrop-filter: blur(8px) !important;
+    padding: 20px !important;
+    z-index: 9999999 !important;
+}
+.chat-lightbox-actions {
+    position: fixed;
+    top: 16px;
+    right: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    z-index: 10;
+}
+.chat-lightbox-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+    background: rgba(15, 23, 42, 0.72);
+    color: #ffffff !important;
+    font-size: 16px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    text-decoration: none;
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+    transition: background 0.15s ease, transform 0.15s ease;
+}
+.chat-lightbox-btn:hover:not(:disabled) {
+    background: rgba(37, 99, 235, 0.9);
+    transform: scale(1.06);
+}
+.chat-lightbox-btn:disabled {
+    opacity: 0.42;
+    cursor: default;
+}
+.chat-lightbox-img {
+    max-width: 94vw;
+    max-height: 88vh;
+    width: auto;
+    height: auto;
+    object-fit: contain;
+    border-radius: 10px;
+    box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
+    background: transparent;
+    user-select: none;
+    touch-action: none;
+}
+
 @media(max-width:760px) {
     .task-info-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));

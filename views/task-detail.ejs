@@ -442,17 +442,20 @@
 </section>
 
 <!-- Chat Photo Lightbox -->
-<div class="modal" id="chat-image-lightbox" style="z-index:9999999;">
-    <div class="modal-card" style="max-width:860px; width:94%; padding:14px; text-align:center;">
-        <div style="display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; gap:10px;">
-            <b id="lightbox-img-title" style="font-size:13.5px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">Photo Preview</b>
-            <div style="display:flex; align-items:center; gap:8px;">
-                <a id="lightbox-dl-link" href="#" class="btn btn-sm primary"><i class="fa-solid fa-download"></i> Download</a>
-                <button type="button" class="modal-close" style="position:static;" data-close>&times;</button>
-            </div>
-        </div>
-        <img id="lightbox-img-el" src="" alt="Preview" style="max-width:100%; max-height:75vh; border-radius:12px; object-fit:contain; background:#0f172a;">
+<div class="modal chat-lightbox-overlay" id="chat-image-lightbox">
+    <div class="chat-lightbox-actions">
+        <button type="button" id="lightbox-zoom-out" class="chat-lightbox-btn" title="Zoom Out">
+            <i class="fa-solid fa-magnifying-glass-minus"></i>
+        </button>
+        <button type="button" id="lightbox-zoom-in" class="chat-lightbox-btn" title="Zoom In">
+            <i class="fa-solid fa-magnifying-glass-plus"></i>
+        </button>
+        <a id="lightbox-dl-link" href="#" class="chat-lightbox-btn" title="Download">
+            <i class="fa-solid fa-download"></i>
+        </a>
+        <button type="button" class="chat-lightbox-btn" data-close title="Close">&times;</button>
     </div>
+    <img id="lightbox-img-el" src="" alt="Photo" class="chat-lightbox-img" draggable="false">
 </div>
 
 <!-- Forward Task Modal -->
@@ -1293,14 +1296,139 @@ window.addEventListener('DOMContentLoaded', () => {
     }
 });
 
+(function initLightboxZoom() {
+    const lb = document.getElementById('chat-image-lightbox');
+    const imgEl = document.getElementById('lightbox-img-el');
+    const zoomInBtn = document.getElementById('lightbox-zoom-in');
+    const zoomOutBtn = document.getElementById('lightbox-zoom-out');
+    if (!lb || !imgEl) return;
+
+    let scale = 1;
+    let panX = 0;
+    let panY = 0;
+    let isDragging = false;
+    let startX = 0;
+    let startY = 0;
+    let pinchStartDist = null;
+    let pinchStartScale = 1;
+
+    function applyTransform(animate = true) {
+        if (scale <= 1) {
+            scale = 1;
+            panX = 0;
+            panY = 0;
+        }
+        imgEl.style.transition = animate && !isDragging ? 'transform 0.16s ease' : 'none';
+        imgEl.style.transform = `translate3d(${panX}px, ${panY}px, 0) scale(${scale})`;
+        imgEl.style.cursor = scale > 1 ? (isDragging ? 'grabbing' : 'grab') : 'zoom-in';
+        if (zoomOutBtn) zoomOutBtn.disabled = scale <= 1;
+        if (zoomInBtn) zoomInBtn.disabled = scale >= 4;
+    }
+
+    function setZoom(nextScale) {
+        scale = Math.min(4, Math.max(1, Number(nextScale) || 1));
+        applyTransform(true);
+    }
+
+    window.resetChatLightboxZoom = function() {
+        isDragging = false;
+        pinchStartDist = null;
+        scale = 1;
+        panX = 0;
+        panY = 0;
+        applyTransform(false);
+    };
+
+    if (zoomInBtn) {
+        zoomInBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setZoom(scale + 0.5);
+        });
+    }
+    if (zoomOutBtn) {
+        zoomOutBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            setZoom(scale - 0.5);
+        });
+    }
+
+    imgEl.addEventListener('click', (e) => e.stopPropagation());
+    imgEl.addEventListener('dblclick', (e) => {
+        e.stopPropagation();
+        setZoom(scale > 1 ? 1 : 2);
+    });
+
+    lb.addEventListener('wheel', (e) => {
+        if (!lb.classList.contains('open')) return;
+        e.preventDefault();
+        const delta = e.deltaY < 0 ? 0.25 : -0.25;
+        setZoom(scale + delta);
+    }, { passive: false });
+
+    imgEl.addEventListener('mousedown', (e) => {
+        if (scale <= 1) return;
+        e.preventDefault();
+        isDragging = true;
+        startX = e.clientX - panX;
+        startY = e.clientY - panY;
+        applyTransform(false);
+    });
+    window.addEventListener('mousemove', (e) => {
+        if (!isDragging) return;
+        panX = e.clientX - startX;
+        panY = e.clientY - startY;
+        applyTransform(false);
+    });
+    window.addEventListener('mouseup', () => {
+        if (!isDragging) return;
+        isDragging = false;
+        applyTransform(false);
+    });
+
+    imgEl.addEventListener('touchstart', (e) => {
+        if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinchStartDist = Math.hypot(dx, dy);
+            pinchStartScale = scale;
+            isDragging = false;
+        } else if (e.touches.length === 1 && scale > 1) {
+            isDragging = true;
+            startX = e.touches[0].clientX - panX;
+            startY = e.touches[0].clientY - panY;
+        }
+    }, { passive: true });
+
+    imgEl.addEventListener('touchmove', (e) => {
+        if (e.touches.length === 2 && pinchStartDist) {
+            e.preventDefault();
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            scale = Math.min(4, Math.max(1, pinchStartScale * (dist / pinchStartDist)));
+            applyTransform(false);
+        } else if (e.touches.length === 1 && isDragging && scale > 1) {
+            e.preventDefault();
+            panX = e.touches[0].clientX - startX;
+            panY = e.touches[0].clientY - startY;
+            applyTransform(false);
+        }
+    }, { passive: false });
+
+    imgEl.addEventListener('touchend', () => {
+        isDragging = false;
+        pinchStartDist = null;
+        applyTransform(true);
+    });
+})();
+
 function openChatImageLightbox(src, title, dlUrl) {
     const lb = document.getElementById('chat-image-lightbox');
     const imgEl = document.getElementById('lightbox-img-el');
-    const titleEl = document.getElementById('lightbox-img-title');
     const dlEl = document.getElementById('lightbox-dl-link');
     if (!lb || !imgEl) return;
+    if (window.resetChatLightboxZoom) window.resetChatLightboxZoom();
     imgEl.src = src || '';
-    if (titleEl) titleEl.textContent = title || 'Photo Preview';
     if (dlEl) dlEl.href = dlUrl || src || '#';
     lb.classList.add('open');
 }
