@@ -1220,6 +1220,19 @@ document.addEventListener('submit', async function(e) {
     let lastCommentId = 0;
     let isInitialSync = true;
 
+    // Request browser notification permission politely on first click when outside TVA Desktop WebView2
+    if (!window.chrome || !window.chrome.webview) {
+        if ('Notification' in window && Notification.permission === 'default') {
+            document.addEventListener('click', () => {
+                try {
+                    if (Notification.permission === 'default') {
+                        Notification.requestPermission().catch(() => {});
+                    }
+                } catch (e) {}
+            }, { once: true });
+        }
+    }
+
     const taskMatch = window.location.pathname.match(/\/tasks\/(\d+)/);
     if (taskMatch && taskMatch[1]) {
         activeTaskId = Number(taskMatch[1]);
@@ -1245,7 +1258,7 @@ document.addEventListener('submit', async function(e) {
 
     async function pollUpdates() {
         try {
-            const res = await fetch(`/api/live-check?last_task_id=${lastTaskId}&last_notif_id=${lastNotifId}&active_task_id=${activeTaskId}&last_comment_id=${lastCommentId}`, {
+            const res = await fetch(`/api/live-check?last_task_id=${lastTaskId}&last_notif_id=${lastNotifId}&active_task_id=${activeTaskId}&last_comment_id=${lastCommentId}&initialized=${isInitialSync ? '0' : '1'}`, {
                 headers: { 'X-Requested-With': 'XMLHttpRequest' }
             });
             if (!res.ok) return;
@@ -1343,9 +1356,51 @@ document.addEventListener('submit', async function(e) {
 
             // ─── Removed old isInitialSync block from here (moved to top) ───
 
-            // 4. Process New Notifications (Update Badge Quietly without floating popups)
+            // 4. Process New Notifications & Dispatch Desktop Notifications
             if (data.newNotifications && data.newNotifications.length > 0) {
+                const prevNotifId = lastNotifId;
                 lastNotifId = data.maxNotifId;
+
+                const freshNotifs = data.newNotifications
+                    .filter(n => Number(n.id) > prevNotifId)
+                    .sort((a, b) => Number(a.id) - Number(b.id));
+
+                // Avoid flooding if many accumulated while disconnected; send latest 3
+                const toDispatch = freshNotifs.slice(-3);
+                toDispatch.forEach(n => {
+                    const cleanMsg = String(n.message || '').trim();
+                    if (!cleanMsg) return;
+
+                    // 1. Native TVA Desktop App (WebView2 bridge -> Windows Tray/Toast)
+                    if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
+                        try {
+                            window.chrome.webview.postMessage(JSON.stringify({
+                                type: 'tva-notification',
+                                id: n.id,
+                                title: 'TVA Desktop',
+                                message: cleanMsg,
+                                link: n.link || '/notifications'
+                            }));
+                            return;
+                        } catch (err) {}
+                    }
+
+                    // 2. Standard Desktop Browser fallback (Chrome / Edge)
+                    if ('Notification' in window && Notification.permission === 'granted') {
+                        try {
+                            const desktopNotif = new Notification('TVA Desktop', {
+                                body: cleanMsg,
+                                icon: '/icons/tva-logo.png',
+                                tag: 'tva-notif-' + n.id
+                            });
+                            desktopNotif.onclick = function() {
+                                try { window.focus(); } catch (e) {}
+                                if (n.link) window.location.href = n.link;
+                                desktopNotif.close();
+                            };
+                        } catch (err) {}
+                    }
+                });
             }
 
             // 5. Process New Tasks (Auto-Prepend Task Card if on /tasks)

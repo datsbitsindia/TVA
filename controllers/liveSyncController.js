@@ -61,7 +61,8 @@ exports.checkUpdates = async (req, res) => {
         const unreadCountObj = await db.prepare('SELECT COUNT(*) count FROM notifications WHERE user_id=? AND is_read=0').get(u.id);
         const unreadCount = unreadCountObj ? unreadCountObj.count : 0;
 
-        const newNotifications = lastNotifId > 0
+        const isInitialized = req.query.initialized === '1';
+        const newNotifications = (lastNotifId > 0 || isInitialized)
             ? await db.prepare('SELECT * FROM notifications WHERE user_id=? AND id > ? ORDER BY id DESC').all(u.id, lastNotifId)
             : [];
 
