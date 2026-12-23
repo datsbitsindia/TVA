@@ -369,13 +369,8 @@
                             <% if (att.file_type === 'image') { %>
                                 <div class="chat-media-img-wrap">
                                     <img src="<%= attViewUrl %>" alt="<%= att.original_name %>" loading="lazy" class="chat-media-img" onclick="openChatImageLightbox('<%= attViewUrl %>', '<%= att.original_name.replace(/'/g, "\\'") %>', '<%= attDlUrl %>')">
-                                    <div class="chat-media-overlay-bar">
-                                        <span>
-                                            <% if (att.is_hd) { %><span class="chat-hd-chip">HD</span> <% } %>
-                                            <%= fmtFileBytes(att.file_size) %>
-                                        </span>
-                                        <a href="<%= attDlUrl %>" class="chat-media-dl-link" title="Download Photo"><i class="fa-solid fa-download"></i> Save</a>
-                                    </div>
+                                    <% if (att.is_hd) { %><span class="chat-photo-hd-badge">HD</span><% } %>
+                                    <a href="<%= attDlUrl %>" class="chat-photo-hover-dl" title="Download" onclick="event.stopPropagation();"><i class="fa-solid fa-download"></i></a>
                                 </div>
                             <% } else if (att.file_type === 'video') { %>
                                 <div class="chat-media-video-wrap">
@@ -1136,13 +1131,12 @@ window.addEventListener('DOMContentLoaded', () => {
             const dlUrl = '/attachments/' + att.id + '?download=1';
             const hdBadge = att.is_hd ? '<span class="chat-hd-chip">HD</span> ' : '';
             if (att.file_type === 'image') {
+                const hdCornerBadge = att.is_hd ? '<span class="chat-photo-hd-badge">HD</span>' : '';
                 return `
                     <div class="chat-media-img-wrap">
                         <img src="${escHtml(viewUrl)}" alt="${escHtml(att.original_name)}" loading="lazy" class="chat-media-img" data-lb-src="${escHtml(viewUrl)}" data-lb-title="${escHtml(att.original_name)}" data-lb-dl="${escHtml(dlUrl)}">
-                        <div class="chat-media-overlay-bar">
-                            <span>${hdBadge}${fmtBytes(att.file_size)}</span>
-                            <a href="${escHtml(dlUrl)}" class="chat-media-dl-link"><i class="fa-solid fa-download"></i> Save</a>
-                        </div>
+                        ${hdCornerBadge}
+                        <a href="${escHtml(dlUrl)}" class="chat-photo-hover-dl" title="Download" onclick="event.stopPropagation();"><i class="fa-solid fa-download"></i></a>
                     </div>
                 `;
             }

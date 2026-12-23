@@ -960,6 +960,49 @@ body.dark .user-pill {
     border-radius: 12px;
     cursor: pointer;
 }
+.chat-photo-hd-badge {
+    position: absolute;
+    left: 7px;
+    bottom: 7px;
+    padding: 1px 6px;
+    border-radius: 5px;
+    background: rgba(15, 23, 42, 0.72);
+    color: #ffffff;
+    font-size: 9.5px;
+    font-weight: 800;
+    letter-spacing: 0.04em;
+    pointer-events: none;
+    border: 1px solid rgba(255, 255, 255, 0.25);
+}
+.chat-photo-hover-dl {
+    position: absolute;
+    right: 7px;
+    bottom: 7px;
+    width: 28px;
+    height: 28px;
+    border-radius: 50%;
+    background: rgba(15, 23, 42, 0.76);
+    color: #ffffff !important;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 12px;
+    text-decoration: none;
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.9);
+    transition: opacity 0.16s ease, transform 0.16s ease, background 0.16s ease;
+    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+}
+.chat-media-img-wrap:hover .chat-photo-hover-dl {
+    opacity: 1;
+    pointer-events: auto;
+    transform: scale(1);
+}
+.chat-photo-hover-dl:hover {
+    background: rgba(37, 99, 235, 0.92);
+}
 .chat-media-video {
     display: block;
     max-width: 280px;
@@ -1121,7 +1164,7 @@ html.dark-theme .chat-doc-meta {
     width: auto;
     height: auto;
     object-fit: contain;
-    border-radius: 10px;
+    border-radius: 0 !important;
     box-shadow: 0 20px 60px rgba(0, 0, 0, 0.55);
     background: transparent;
     user-select: none;
