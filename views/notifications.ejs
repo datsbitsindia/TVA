@@ -6,6 +6,45 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+}
+.notif-header-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+.notif-filter-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+    background: #f1f5f9;
+    border: 1px solid #e2e8f0;
+}
+.notif-filter-btn {
+    border: none;
+    background: transparent;
+    color: #475569;
+    font-size: 12px;
+    font-weight: 700;
+    padding: 5px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    transition: all 0.15s ease;
+}
+.notif-filter-btn:hover {
+    color: #0f172a;
+}
+.notif-filter-btn.active {
+    background: #3b68b7;
+    color: #ffffff;
+    box-shadow: 0 2px 6px rgba(59, 104, 183, 0.28);
 }
 .notif-header h2 {
     margin: 0;
@@ -114,6 +153,17 @@ html.dark-theme .notif-item.read .notif-message-title {
 html.dark-theme .notif-time {
     color: #aaaaaa !important;
 }
+html.dark-theme .notif-filter-tabs {
+    background: rgba(255, 255, 255, 0.06) !important;
+    border-color: rgba(255, 255, 255, 0.12) !important;
+}
+html.dark-theme .notif-filter-btn {
+    color: #cbd5e1 !important;
+}
+html.dark-theme .notif-filter-btn.active {
+    background: #3b82f6 !important;
+    color: #ffffff !important;
+}
 
 /* Gray Glass Theme Overrides for Notifications Page */
 html.gray-glass-theme .notification-list {
@@ -161,25 +211,45 @@ html.gray-glass-theme .notif-item.read .notif-message-title {
 html.gray-glass-theme .notif-time {
     color: #475569 !important;
 }
+html.gray-glass-theme .notif-filter-tabs {
+    background: rgba(255, 255, 255, 0.35) !important;
+    border-color: rgba(255, 255, 255, 0.5) !important;
+}
+html.gray-glass-theme .notif-filter-btn {
+    color: #334155 !important;
+}
+html.gray-glass-theme .notif-filter-btn.active {
+    background: #3b68b7 !important;
+    color: #ffffff !important;
+}
 </style>
 
 <section class="panel notification-list" style="padding:0; overflow:hidden;">
+    <% const activeFilter = typeof filter !== 'undefined' && filter === 'unread' ? 'unread' : 'all'; %>
+    <% const unread = typeof unreadCount !== 'undefined' ? unreadCount : notes.filter(n => !n.is_read).length; %>
     <div class="notif-header">
         <h2>
             <i class="fa-solid fa-bell" style="color:#3b68b7;"></i> Notifications
         </h2>
-        <% const unread = typeof unreadCount !== 'undefined' ? unreadCount : notes.filter(n => !n.is_read).length; %>
-        <% if (unread > 0) { %>
-            <span style="background:#dc2626; color:#fff; font-size:11px; font-weight:800; padding:2px 8px; border-radius:99px;"><%= unread %> unread</span>
-        <% } %>
+        <div class="notif-header-right">
+            <div class="notif-filter-tabs" role="tablist" aria-label="Notification filter">
+                <button type="button" class="notif-filter-btn <%= activeFilter === 'all' ? 'active' : '' %>" data-notif-filter="all" onclick="switchNotifFilter('all')">
+                    All
+                </button>
+                <button type="button" class="notif-filter-btn <%= activeFilter === 'unread' ? 'active' : '' %>" data-notif-filter="unread" onclick="switchNotifFilter('unread')">
+                    Unread<%= unread > 0 ? ' (' + unread + ')' : '' %>
+                </button>
+            </div>
+            <% if (unread > 0) { %>
+                <span style="background:#dc2626; color:#fff; font-size:11px; font-weight:800; padding:2px 8px; border-radius:99px;"><%= unread %> unread</span>
+            <% } %>
+        </div>
     </div>
 
-    <% if (!notes.length) { %>
-        <p class="empty" style="padding:40px 20px; text-align:center; color:#94a3b8;">
-            <i class="fa-solid fa-bell-slash" style="font-size:32px; display:block; margin-bottom:10px; color:#cbd5e1;"></i>
-            You have no notifications yet.
-        </p>
-    <% } %>
+    <p id="notif-empty-state" class="empty" style="padding:40px 20px; text-align:center; color:#94a3b8; display:<%= !notes.length ? 'block' : 'none' %>;">
+        <i class="fa-solid fa-bell-slash" style="font-size:32px; display:block; margin-bottom:10px; color:#cbd5e1;"></i>
+        <span id="notif-empty-text"><%= activeFilter === 'unread' ? 'No unread notifications!' : 'You have no notifications yet.' %></span>
+    </p>
 
     <div id="notif-items-container">
         <% notes.forEach(n => { %>
@@ -231,6 +301,15 @@ html.gray-glass-theme .notif-time {
 let notifPage = 1;
 let isLoadingNotif = false;
 let hasMoreNotif = <%= typeof hasMore !== 'undefined' && hasMore ? 'true' : 'false' %>;
+let currentNotifFilter = '<%= typeof filter !== "undefined" && filter === "unread" ? "unread" : "all" %>';
+
+function escapeNotifHtml(str) {
+    return String(str || '')
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;');
+}
 
 function formatDateTimeStr(dStr) {
     if (!dStr) return '';
@@ -251,7 +330,7 @@ function createNotificationNode(n) {
         </div>
         <div style="flex:1; min-width:0;">
             <b class="notif-message-title">
-                ${n.message}
+                ${escapeNotifHtml(n.message)}
             </b>
             <small class="notif-time">
                 <i class="fa-regular fa-clock"></i> ${formatDateTimeStr(n.created_at)}
@@ -262,6 +341,63 @@ function createNotificationNode(n) {
     return a;
 }
 
+async function switchNotifFilter(nextFilter) {
+    const normalized = nextFilter === 'unread' ? 'unread' : 'all';
+    if (normalized === currentNotifFilter && notifPage >= 1) return;
+
+    currentNotifFilter = normalized;
+    document.querySelectorAll('.notif-filter-btn').forEach(btn => {
+        btn.classList.toggle('active', btn.getAttribute('data-notif-filter') === currentNotifFilter);
+    });
+
+    try {
+        const url = new URL(window.location.href);
+        if (currentNotifFilter === 'unread') url.searchParams.set('filter', 'unread');
+        else url.searchParams.delete('filter');
+        window.history.replaceState({}, '', url.toString());
+    } catch (e) {}
+
+    const container = document.getElementById('notif-items-container');
+    const emptyEl = document.getElementById('notif-empty-state');
+    const emptyTextEl = document.getElementById('notif-empty-text');
+    const spinner = document.getElementById('notif-infinite-spinner');
+
+    if (container) container.innerHTML = '';
+    if (emptyEl) emptyEl.style.display = 'none';
+    if (spinner) spinner.style.display = 'block';
+
+    notifPage = 1;
+    hasMoreNotif = false;
+    isLoadingNotif = true;
+
+    try {
+        const res = await fetch(`/api/notifications/list?page=1&limit=50&filter=${encodeURIComponent(currentNotifFilter)}`);
+        const data = await res.json();
+        if (data.success && container) {
+            const items = currentNotifFilter === 'unread'
+                ? (data.notes || []).filter(n => !n.is_read)
+                : (data.notes || []);
+            if (items.length > 0) {
+                items.forEach(n => container.appendChild(createNotificationNode(n)));
+                if (emptyEl) emptyEl.style.display = 'none';
+            } else {
+                if (emptyTextEl) {
+                    emptyTextEl.textContent = currentNotifFilter === 'unread'
+                        ? 'No unread notifications!'
+                        : 'You have no notifications yet.';
+                }
+                if (emptyEl) emptyEl.style.display = 'block';
+            }
+            hasMoreNotif = data.pagination ? data.pagination.hasMore : false;
+        }
+    } catch (err) {
+        console.error('Error switching notification filter:', err);
+    } finally {
+        isLoadingNotif = false;
+        if (spinner) spinner.style.display = 'none';
+    }
+}
+
 async function fetchNextNotifications() {
     if (isLoadingNotif || !hasMoreNotif) return;
     isLoadingNotif = true;
@@ -270,12 +406,15 @@ async function fetchNextNotifications() {
 
     notifPage++;
     try {
-        const res = await fetch(`/api/notifications/list?page=${notifPage}&limit=50`);
+        const res = await fetch(`/api/notifications/list?page=${notifPage}&limit=50&filter=${encodeURIComponent(currentNotifFilter)}`);
         const data = await res.json();
         if (data.success) {
             const container = document.getElementById('notif-items-container');
-            if (container && data.notes && data.notes.length > 0) {
-                data.notes.forEach(n => {
+            const items = currentNotifFilter === 'unread'
+                ? (data.notes || []).filter(n => !n.is_read)
+                : (data.notes || []);
+            if (container && items.length > 0) {
+                items.forEach(n => {
                     container.appendChild(createNotificationNode(n));
                 });
             }
