@@ -10,6 +10,22 @@ document.addEventListener('DOMContentLoaded', () => {
 
     if (!toggleBtn || !drawer) return;
 
+    // Hide floating AI button while typing in Task Updates chat so it never covers the Send button
+    document.addEventListener('focusin', (e) => {
+        if (e.target && e.target.closest && e.target.closest('.chat-input-form')) {
+            toggleBtn.classList.add('ai-fab-hidden');
+        }
+    });
+    document.addEventListener('focusout', (e) => {
+        if (e.target && e.target.closest && e.target.closest('.chat-input-form')) {
+            setTimeout(() => {
+                if (!document.activeElement || !document.activeElement.closest || !document.activeElement.closest('.chat-input-form')) {
+                    toggleBtn.classList.remove('ai-fab-hidden');
+                }
+            }, 150);
+        }
+    });
+
     const defaultGreeting = `👋 Hello! I am your AI Task Assistant. I can search, create, update, or summarize your tasks. How can I help you today?`;
 
     // --- Text to Speech (TTS) ---
@@ -314,7 +330,7 @@ document.addEventListener('DOMContentLoaded', () => {
                     micBtn.classList.remove('listening');
                     micBtn.title = "Voice Input (Speech-to-Text)";
                 }
-                if (chatInput) chatInput.placeholder = "Type or speak a message...";
+                if (chatInput) chatInput.placeholder = "Ask TVA AI...";
             }
         } catch (e) {
             console.warn("Live SpeechRecognition setup error:", e);
@@ -486,7 +502,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 } catch (err) {
                     console.error("Final voice transcription error:", err);
                 } finally {
-                    chatInput.placeholder = "Type or speak a message...";
+                    chatInput.placeholder = "Ask TVA AI...";
                     chatInput.focus();
                 }
             };
@@ -521,7 +537,7 @@ document.addEventListener('DOMContentLoaded', () => {
             micBtn.title = "Voice Input (Speech-to-Text)";
         }
         if (chatInput) {
-            chatInput.placeholder = "Type or speak a message...";
+            chatInput.placeholder = "Ask TVA AI...";
         }
     }
 
@@ -536,7 +552,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 isLiveListening = false;
                 speechBaseText = chatInput.value ? chatInput.value.trim() : '';
                 if (micBtn) micBtn.classList.remove('listening');
-                chatInput.placeholder = "Type or speak a message...";
+                chatInput.placeholder = "Ask TVA AI...";
                 return;
             }
 
@@ -716,7 +732,7 @@ document.addEventListener('DOMContentLoaded', () => {
         if (isLiveListening && liveRecognition) { liveRecognition.stop(); isLiveListening = false; }
         if (isRecording && mediaRecorder && mediaRecorder.state !== 'inactive') { mediaRecorder.stop(); isRecording = false; }
         if (micBtn) micBtn.classList.remove('listening');
-        chatInput.placeholder = 'Type or speak a message...';
+        chatInput.placeholder = 'Ask TVA AI...';
 
         // User Message UI
         appendMessage(text, 'user');

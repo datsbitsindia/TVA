@@ -30,8 +30,8 @@
 
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
     <link rel="stylesheet" href="/css/style.css?v=28">
-    <link rel="stylesheet" href="/css/responsive.css?v=28">
-    <link rel="stylesheet" href="/css/role-ui.css?v=28">
+    <link rel="stylesheet" href="/css/responsive.css?v=29">
+    <link rel="stylesheet" href="/css/role-ui.css?v=29">
 </head>
 <body class="login-page" style="position: relative;">
 
@@ -115,7 +115,7 @@
                 if (profiles.length > 0 && container && list) {
                     container.style.display = 'block';
                     list.innerHTML = profiles.map(p => `
-                        <button type="button" onclick="loginWithProfile(${p.id}, '${p.token}')" style="display:flex; align-items:center; justify-content:space-between; width:100%; padding:9px 12px; background:#fff; border:1px solid #cbd5e1; border-radius:10px; cursor:pointer; text-align:left; transition:all 0.15s; font-family:Inter,sans-serif;" onmouseover="this.style.borderColor='#2563eb';this.style.background='#eff6ff';" onmouseout="this.style.borderColor='#cbd5e1';this.style.background='#fff';">
+                        <button type="button" class="saved-profile-btn" onclick="loginWithProfile(${p.id}, '${p.token}')" style="display:flex; align-items:center; justify-content:space-between; width:100%; padding:9px 12px; background:#fff; border:1px solid #cbd5e1; border-radius:10px; cursor:pointer; text-align:left; transition:all 0.15s; font-family:Inter,sans-serif;" onmouseover="this.style.borderColor='#2563eb';this.style.background='#eff6ff';" onmouseout="this.style.borderColor='#cbd5e1';this.style.background='#fff';">
                             <div style="display:flex; align-items:center; gap:10px; overflow:hidden;">
                                 <div style="width:30px; height:30px; border-radius:50%; background:linear-gradient(135deg, #2563eb, #7c3aed); color:#fff; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:12px; flex-shrink:0;">
                                     ${(p.name || 'U').charAt(0).toUpperCase()}

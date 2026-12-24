@@ -25,8 +25,8 @@
 
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css">
     <link rel="stylesheet" href="/css/style.css?v=28">
-    <link rel="stylesheet" href="/css/responsive.css?v=28">
-    <link rel="stylesheet" href="/css/role-ui.css?v=28">
+    <link rel="stylesheet" href="/css/responsive.css?v=29">
+    <link rel="stylesheet" href="/css/role-ui.css?v=29">
 </head>
 <body class="login-page" style="position: relative;">
 
@@ -57,45 +57,45 @@
         </div>
     </div>
 
-    <div class="login-card" style="max-width: 440px;">
-        <div class="login-icon" style="background: transparent; border: none; box-shadow: none; width: auto; height: auto; margin: 0 auto 12px; text-align: center; display: flex; justify-content: center; align-items: center;">
-            <img src="/icons/tva-logo.png" alt="TVA Logo" style="max-width: 160px; width: 100%; height: auto; margin: 0 auto; display: block;">
+    <div class="login-card" style="max-width: 440px; padding: 24px 22px;">
+        <div class="login-icon" style="background: transparent; border: none; box-shadow: none; width: auto; height: auto; margin: 0 auto 8px; text-align: center; display: flex; justify-content: center; align-items: center;">
+            <img src="/icons/tva-logo.png" alt="TVA Logo" style="max-width: 140px; width: 100%; height: auto; margin: 0 auto; display: block;">
         </div>
 
-        <div style="display: inline-flex; align-items: center; gap: 6px; background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; font-size: 11.5px; font-weight: 700; padding: 3px 12px; border-radius: 99px; margin-bottom: 8px;">
+        <div style="display: inline-flex; align-items: center; gap: 6px; background: #dcfce7; color: #15803d; border: 1px solid #bbf7d0; font-size: 11px; font-weight: 700; padding: 3px 10px; border-radius: 99px; margin-bottom: 6px;">
             <i class="fa-solid fa-gift"></i> Free Forever &bull; Up to 10 Users
         </div>
 
-        <h1 style="font-size: 22px; margin-bottom: 4px;">Create Organization</h1>
-        <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 18px;">Start managing projects and team tasks in 30 seconds.</p>
+        <h1 style="font-size: 21px; margin: 0 0 2px;">Create Organization</h1>
+        <p style="font-size: 13px; color: var(--text-muted); margin: 0 0 12px;">Start managing projects and team tasks in 30 seconds.</p>
 
         <% if(error){ %>
-            <div class="alert error" style="margin-bottom: 16px;"><%= error %></div>
+            <div class="alert error" style="margin-bottom: 12px;"><%= error %></div>
         <% } %>
 
-        <form method="post" action="/register">
-            <div style="margin-bottom: 12px; text-align: left;">
-                <label style="display: block; font-weight: 700; font-size: 13px; margin-bottom: 5px;">Company / Organization Name *</label>
+        <form method="post" action="/register" style="gap: 10px; margin-top: 4px;">
+            <div style="text-align: left;">
+                <label style="display: block; font-weight: 700; font-size: 12.5px; margin-bottom: 4px;">Company / Organization Name *</label>
                 <input type="text" name="orgName" value="<%= typeof orgName !== 'undefined' ? orgName : '' %>" required placeholder="e.g. Acme Corp or Team Alpha" style="width: 100%; font-weight: 400; font-size: 14px; font-family: 'Inter', sans-serif;">
             </div>
 
-            <div style="margin-bottom: 12px; text-align: left;">
-                <label style="display: block; font-weight: 700; font-size: 13px; margin-bottom: 5px;">Your Full Name (Admin) *</label>
+            <div style="text-align: left;">
+                <label style="display: block; font-weight: 700; font-size: 12.5px; margin-bottom: 4px;">Your Full Name (Admin) *</label>
                 <input type="text" name="name" value="<%= typeof name !== 'undefined' ? name : '' %>" required placeholder="e.g. John Doe" style="width: 100%; font-weight: 400; font-size: 14px; font-family: 'Inter', sans-serif;">
             </div>
 
-            <div style="margin-bottom: 12px; text-align: left;">
-                <label style="display: block; font-weight: 700; font-size: 13px; margin-bottom: 5px;">Work Email *</label>
+            <div style="text-align: left;">
+                <label style="display: block; font-weight: 700; font-size: 12.5px; margin-bottom: 4px;">Work Email *</label>
                 <input type="email" name="email" value="<%= typeof email !== 'undefined' ? email : '' %>" required autocomplete="email" placeholder="you@company.com" style="width: 100%; font-weight: 400; font-size: 14px; font-family: 'Inter', sans-serif;">
             </div>
 
-            <div style="margin-bottom: 12px; text-align: left;">
-                <label style="display: block; font-weight: 700; font-size: 13px; margin-bottom: 5px;">Password (Min 4 chars) *</label>
+            <div style="text-align: left;">
+                <label style="display: block; font-weight: 700; font-size: 12.5px; margin-bottom: 4px;">Password (Min 4 chars) *</label>
                 <input type="password" name="password" required minlength="4" placeholder="Choose a password" style="width: 100%; font-weight: 400; font-size: 14px; font-family: 'Inter', sans-serif;">
             </div>
 
-            <div style="margin-bottom: 18px; text-align: left;">
-                <label style="display: block; font-weight: 700; font-size: 13px; margin-bottom: 5px;">Phone Number (Optional)</label>
+            <div style="text-align: left; margin-bottom: 4px;">
+                <label style="display: block; font-weight: 700; font-size: 12.5px; margin-bottom: 4px;">Phone Number (Optional)</label>
                 <input type="tel" name="phone" value="<%= typeof phone !== 'undefined' ? phone : '' %>" placeholder="+91 98765 43210" style="width: 100%; font-weight: 400; font-size: 14px; font-family: 'Inter', sans-serif;">
             </div>
 
@@ -104,7 +104,7 @@
             </button>
         </form>
 
-        <p style="margin-top: 18px; font-size: 13px; color: #64748b; text-align: center;">
+        <p style="margin-top: 14px; margin-bottom: 0; font-size: 13px; color: #64748b; text-align: center;">
             Already have an account? <a href="/login" style="color: #2b579a; font-weight: 700; text-decoration: none;">Sign in</a>
         </p>
     </div>

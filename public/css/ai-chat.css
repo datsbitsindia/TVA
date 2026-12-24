@@ -24,6 +24,13 @@
     box-shadow: 0 12px 28px rgba(59, 104, 183, 0.5);
 }
 
+.ai-fab.ai-fab-hidden,
+body:has(.chat-input-form textarea:focus) .ai-fab {
+    opacity: 0 !important;
+    pointer-events: none !important;
+    transform: scale(0.8) !important;
+}
+
 /* Chat Drawer Modal */
 .ai-chat-drawer {
     position: fixed;

@@ -757,13 +757,15 @@ body.dark .user-pill {
     flex: 1;
     border: 0;
     background: transparent;
-    padding: 8px 12px;
+    padding: 10px 10px;
     outline: none;
     font-size: 13px;
+    line-height: 1.35;
     resize: none;
     min-height: 42px;
     height: 42px;
     max-height: 100px;
+    overflow-y: auto;
 }
 .chat-input-form textarea:focus {
     box-shadow: none;
@@ -1958,6 +1960,62 @@ html.dark-theme .chat-header i {
 html.dark-theme .chat-input-form {
     background: rgba(255, 255, 255, 0.03) !important;
     border-color: rgba(255, 255, 255, 0.06) !important;
+}
+
+/* Dark Theme fixes for Task Detail sub-cards, Timer, and Login Saved Profiles */
+html.dark-theme .task-team-assignees-box,
+html.dark-theme .task-lineage-panel,
+html.dark-theme #savedProfilesSection {
+    background: rgba(255, 255, 255, 0.04) !important;
+    border-color: rgba(255, 255, 255, 0.10) !important;
+    color: #e2e8f0 !important;
+}
+
+html.dark-theme .task-team-assignees-box small,
+html.dark-theme .task-lineage-panel h4,
+html.dark-theme .task-lineage-item,
+html.dark-theme .task-lineage-item b,
+html.dark-theme .task-lineage-item span,
+html.dark-theme .task-lineage-item time,
+html.dark-theme #savedProfilesSection > div:first-child {
+    color: #cbd5e1 !important;
+}
+
+html.dark-theme .task-assignee-chip,
+html.dark-theme .task-lineage-note,
+html.dark-theme .saved-profile-btn {
+    background: rgba(255, 255, 255, 0.08) !important;
+    border-color: rgba(255, 255, 255, 0.14) !important;
+    color: #f8fafc !important;
+}
+
+html.dark-theme .task-assignee-chip span,
+html.dark-theme .saved-profile-btn div,
+html.dark-theme .saved-profile-btn span {
+    color: #f8fafc !important;
+}
+
+html.dark-theme #task-timer-widget {
+    background: rgba(255, 255, 255, 0.06) !important;
+    border-color: rgba(96, 165, 250, 0.3) !important;
+}
+
+html.dark-theme #task-timer-widget #timer-display {
+    color: #f8fafc !important;
+}
+
+html.dark-theme #task-timer-widget #timer-label-prefix {
+    color: #93c5fd !important;
+}
+
+html.dark-theme .login-card a {
+    color: #60a5fa !important;
+}
+
+@media (max-width: 900px) {
+    .whatsapp-chat-panel {
+        margin-bottom: 82px !important;
+    }
 }
 
 html.dark-theme .avatar {

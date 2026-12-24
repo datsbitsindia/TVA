@@ -2,6 +2,8 @@
   :root{--mobile-radius:16px;--mobile-shadow:0 8px 24px rgba(15,23,42,.08)}
   *{scrollbar-width:thin}
   body{min-width:0;background:#f2f5fa;font-size:14px}
+  .login-page{display:flex!important;flex-direction:column!important;align-items:center!important;justify-content:flex-start!important;padding:18px 14px 28px!important;min-height:100vh!important}
+  .login-card{margin:auto 0!important;padding:24px 18px!important}
   .dark{background:#0f172a}
   .app{padding-bottom:76px;min-height:100vh}
   .main{margin-left:0;width:100%;min-width:0}
@@ -312,9 +314,10 @@ html body div.task-kpis .metric-card b {
 html body .task-kpis .metric-card span,
 html body .metric-grid.task-kpis .metric-card span,
 html body div.task-kpis .metric-card span {
-    font-size: 8px !important;
+    font-size: 8.5px !important;
     margin-top: 1px !important;
-    line-height: 1.05 !important;
+    line-height: 1.25 !important;
+    padding-bottom: 1px !important;
     white-space: nowrap !important;
     overflow: hidden !important;
     text-overflow: ellipsis !important;
