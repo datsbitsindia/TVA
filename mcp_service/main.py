@@ -1,11 +1,12 @@
 import os
 import re
 import json
+import inspect
 from pathlib import Path
 import mysql.connector
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
-from typing import Optional, Any, Dict, List
+from typing import Optional, Any, Dict, List, Union
 from dotenv import load_dotenv
 from fastmcp import FastMCP
 
@@ -189,31 +190,40 @@ def resolve_user_dept_scope(conn, organization_id: int, requesting_user_id: Opti
 
 
 def fetch_org_members_internal(conn, organization_id: int, table_prefix: Optional[str] = None,
-                               requesting_user_id: Optional[int] = None, requesting_user_role: Optional[str] = None) -> List[Dict[str, Any]]:
+                               requesting_user_id: Optional[int] = None, requesting_user_role: Optional[str] = None,
+                               assignable_only: bool = True) -> List[Dict[str, Any]]:
     """Fetch active members strictly belonging to the given organization_id and visible under department rules."""
     u_tbl = get_table_name(conn, "users", table_prefix)
     uo_tbl = get_table_name(conn, "user_organizations", table_prefix)
     d_tbl = get_table_name(conn, "departments", table_prefix)
+    des_tbl = get_table_name(conn, "designations", table_prefix)
     has_d = table_exists(conn, d_tbl)
-    dept_expr = "COALESCE(NULLIF(d.name, ''), u.department, '') AS department" if has_d else "u.department"
+    has_des = table_exists(conn, des_tbl)
+    dept_expr = "COALESCE(NULLIF(d.name, ''), u.department, '') AS department" if has_d else "COALESCE(u.department, '') AS department"
     dept_join = f"LEFT JOIN `{d_tbl}` d ON d.id = u.department_id" if has_d else ""
+    des_expr = "COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation" if has_des else "COALESCE(u.designation, '') AS designation"
+    des_join = f"LEFT JOIN `{des_tbl}` des ON des.id = u.designation_id" if has_des else ""
+    role_filter = "AND u.role IN ('employee', 'manager')" if assignable_only else ""
     cursor = conn.cursor(dictionary=True)
 
     if table_exists(conn, uo_tbl):
         cursor.execute(f"""
-            SELECT DISTINCT u.id, u.name, u.email, u.role, {dept_expr}, u.designation
+            SELECT DISTINCT u.id, u.name, u.email, u.role, {dept_expr}, {des_expr}
             FROM `{u_tbl}` u
             {dept_join}
+            {des_join}
             WHERE u.active = 1
+              {role_filter}
               AND (u.organization_id = %s OR u.id IN (SELECT user_id FROM `{uo_tbl}` WHERE organization_id = %s))
             ORDER BY u.name
         """, (organization_id, organization_id))
     else:
         cursor.execute(f"""
-            SELECT u.id, u.name, u.email, u.role, {dept_expr}, u.designation
+            SELECT u.id, u.name, u.email, u.role, {dept_expr}, {des_expr}
             FROM `{u_tbl}` u
             {dept_join}
-            WHERE u.active = 1 AND u.organization_id = %s
+            {des_join}
+            WHERE u.active = 1 {role_filter} AND u.organization_id = %s
             ORDER BY u.name
         """, (organization_id,))
 
@@ -227,9 +237,26 @@ def fetch_org_members_internal(conn, organization_id: int, table_prefix: Optiona
     return members
 
 
+def format_member_choices_hint(members: List[Dict[str, Any]]) -> str:
+    if not members:
+        return "None"
+    parts = []
+    for m in members:
+        desig = str(m.get("designation") or "").strip()
+        dept = str(m.get("department") or "").strip()
+        role = str(m.get("role") or "employee").strip()
+        meta = [role]
+        if desig:
+            meta.append(desig)
+        if dept:
+            meta.append(dept)
+        parts.append(f"{m['name']} ({', '.join(meta)})")
+    return ", ".join(parts)
+
+
 def find_org_member_by_query(conn, query_text: str, organization_id: int, table_prefix: Optional[str] = None,
                              requesting_user_id: Optional[int] = None, requesting_user_role: Optional[str] = None) -> Optional[Dict[str, Any]]:
-    """Resolve a user by email or name strictly within the given organization_id and allowed department visibility."""
+    """Resolve a single user by email or name strictly within the given organization_id and allowed department visibility."""
     if not query_text or not str(query_text).strip():
         return None
     q = str(query_text).strip().lower()
@@ -242,6 +269,138 @@ def find_org_member_by_query(conn, query_text: str, organization_id: int, table_
         if q in str(m.get("email") or "").strip().lower() or q in str(m.get("name") or "").strip().lower():
             return m
     return None
+
+
+def resolve_org_members_by_query(conn, query_input: Optional[Union[str, List[str]]], organization_id: int,
+                                 table_prefix: Optional[str] = None, requesting_user_id: Optional[int] = None,
+                                 requesting_user_role: Optional[str] = None):
+    """Resolve one or many assignable org members from names, emails, or role/designation groups (e.g. 'all developers')."""
+    visible_members = fetch_org_members_internal(conn, organization_id, table_prefix, requesting_user_id, requesting_user_role, assignable_only=True)
+    if query_input is None:
+        return [], [], visible_members
+
+    raw_items: List[str] = []
+    if isinstance(query_input, list):
+        for el in query_input:
+            if el is not None and str(el).strip():
+                raw_items.append(str(el).strip())
+    else:
+        raw_str = str(query_input).strip()
+        if raw_str.startswith("[") and raw_str.endswith("]"):
+            try:
+                parsed = json.loads(raw_str)
+                if isinstance(parsed, list):
+                    raw_items = [str(x).strip() for x in parsed if x is not None and str(x).strip()]
+            except Exception:
+                pass
+        if not raw_items and raw_str:
+            raw_items = [part.strip() for part in re.split(r"[,;\n]+", raw_str) if part.strip()]
+
+    # Split "ashish and chintan" unless it's a group phrase
+    tokens: List[str] = []
+    for item in raw_items:
+        if re.search(r"\b(?:and|&)\b", item, flags=re.IGNORECASE):
+            sub_parts = [p.strip() for p in re.split(r"\s+(?:and|&)\s+", item, flags=re.IGNORECASE) if p.strip()]
+            tokens.extend(sub_parts)
+        else:
+            tokens.append(item)
+
+    matched: List[Dict[str, Any]] = []
+    seen_ids = set()
+    unmatched: List[str] = []
+
+    def add_member(m_row):
+        uid = int(m_row["id"])
+        if uid not in seen_ids:
+            seen_ids.add(uid)
+            matched.append(m_row)
+
+    for tok in tokens:
+        q = re.sub(r"\s+", " ", tok.strip().lower())
+        if not q:
+            continue
+
+        # 1. Exact email or exact name
+        exact = [m for m in visible_members if str(m.get("email") or "").strip().lower() == q or str(m.get("name") or "").strip().lower() == q]
+        if exact:
+            for m in exact:
+                add_member(m)
+            continue
+
+        # 2. Whole-team group keywords
+        if q in ("all", "everyone", "all members", "all team", "all team members", "all staff", "entire team", "all users"):
+            if visible_members:
+                for m in visible_members:
+                    add_member(m)
+            else:
+                unmatched.append(tok)
+            continue
+
+        if q in ("all employees", "employees", "all employee", "employee"):
+            emps = [m for m in visible_members if str(m.get("role") or "").strip().lower() == "employee"]
+            if emps:
+                for m in emps:
+                    add_member(m)
+            else:
+                unmatched.append(tok)
+            continue
+
+        if q in ("all managers", "managers", "all manager", "manager"):
+            mgrs = [m for m in visible_members if str(m.get("role") or "").strip().lower() == "manager"]
+            if mgrs:
+                for m in mgrs:
+                    add_member(m)
+            else:
+                unmatched.append(tok)
+            continue
+
+        # 3. Designation / department keyword or plural group ("all developers", "developers", "software team")
+        cleaned_group = re.sub(r"^(?:all|every|the)\s+", "", q)
+        cleaned_group = re.sub(r"\s+(?:team|members?|staff|group|dept|department)$", "", cleaned_group).strip()
+        singular = cleaned_group[:-1] if len(cleaned_group) > 3 and cleaned_group.endswith("s") else cleaned_group
+
+        group_hits = []
+        if cleaned_group:
+            for m in visible_members:
+                desig = str(m.get("designation") or "").strip().lower()
+                dept = str(m.get("department") or "").strip().lower()
+                role = str(m.get("role") or "").strip().lower()
+                if (cleaned_group in desig or (singular and singular in desig)
+                        or cleaned_group == dept or (singular and singular == dept)
+                        or (cleaned_group in dept and len(cleaned_group) >= 3)
+                        or cleaned_group == role or (singular and singular == role)):
+                    group_hits.append(m)
+
+        if group_hits:
+            for m in group_hits:
+                add_member(m)
+            continue
+
+        # 4. Partial name or email match for individual name lookups
+        name_hits = [m for m in visible_members if q in str(m.get("email") or "").strip().lower() or q in str(m.get("name") or "").strip().lower()]
+        if name_hits:
+            for m in name_hits:
+                add_member(m)
+            continue
+
+        unmatched.append(tok)
+
+    return matched, unmatched, visible_members
+
+
+def resolve_task_by_id_or_number(conn, task_id_val: int, organization_id: int, table_prefix: Optional[str] = None) -> Optional[Dict[str, Any]]:
+    """Look up a task within organization_id by DB id first, then fallback to org task_number."""
+    t_tbl = get_table_name(conn, "tasks", table_prefix)
+    cursor = conn.cursor(dictionary=True)
+    cursor.execute(f"SELECT * FROM `{t_tbl}` WHERE id = %s AND organization_id = %s LIMIT 1", (int(task_id_val), organization_id))
+    row = cursor.fetchone()
+    if not row:
+        cursor.execute(f"SHOW COLUMNS FROM `{t_tbl}` LIKE 'task_number'")
+        if cursor.fetchone():
+            cursor.execute(f"SELECT * FROM `{t_tbl}` WHERE task_number = %s AND organization_id = %s LIMIT 1", (int(task_id_val), organization_id))
+            row = cursor.fetchone()
+    cursor.close()
+    return row
 
 
 # --- TOOL DEFINITIONS ---
@@ -677,9 +836,10 @@ def get_delayed_projects(user_id: int, user_role: str = "user", organization_id:
 
 @mcp.tool()
 def create_new_task(title: str, user_id: int, user_role: str = "user", description: Optional[str] = None, priority: Optional[str] = "Medium",
-                    assigned_to_email: Optional[str] = None, project_name: Optional[str] = None, due_date: Optional[str] = None,
+                    assigned_to_email: Optional[str] = None, assigned_to_emails: Optional[Union[str, List[str]]] = None,
+                    project_name: Optional[str] = None, due_date: Optional[str] = None,
                     organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
-    """Create a new task strictly scoped to the user's organization and visible team members."""
+    """Create a new task for one or multiple assignees (or a role/designation group like 'all developers') within the user's organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
@@ -688,27 +848,31 @@ def create_new_task(title: str, user_id: int, user_role: str = "user", descripti
         u_tbl = get_table_name(conn, "users", table_prefix)
         t_tbl = get_table_name(conn, "tasks", table_prefix)
         p_tbl = get_table_name(conn, "projects", table_prefix)
+        a_tbl = get_table_name(conn, "task_assignees", table_prefix)
         c_tbl = get_table_name(conn, "organization_task_counters", table_prefix)
+        n_tbl = get_table_name(conn, "notifications", table_prefix)
 
         cursor = conn.cursor(dictionary=True)
-        assigned_user_id = user_id
-        assigned_user_name = "Self"
+        assignee_query = assigned_to_emails if assigned_to_emails else assigned_to_email
+        assigned_users: List[Dict[str, Any]] = []
 
-        if assigned_to_email and str(assigned_to_email).strip():
-            user_row = find_org_member_by_query(conn, assigned_to_email, organization_id, table_prefix, user_id, user_role)
-            if not user_row:
-                org_members = fetch_org_members_internal(conn, organization_id, table_prefix, user_id, user_role)
-                member_names = ", ".join([m["name"] for m in org_members]) or "None"
+        if assignee_query and (isinstance(assignee_query, list) or str(assignee_query).strip()):
+            matched, unmatched, visible_members = resolve_org_members_by_query(
+                conn, assignee_query, organization_id, table_prefix, user_id, user_role
+            )
+            if unmatched or not matched:
+                bad = ", ".join(unmatched) if unmatched else str(assignee_query)
                 return {
-                    "error": f"Team member '{assigned_to_email}' is not available in your allowed department scope for this organization. Valid visible team members are: {member_names}."
+                    "error": f"Could not resolve team member(s)/group '{bad}' within your allowed department scope. Visible assignable members: {format_member_choices_hint(visible_members)}."
                 }
-            assigned_user_id = user_row["id"]
-            assigned_user_name = user_row["name"]
+            assigned_users = matched
         else:
-            cursor.execute(f"SELECT name FROM `{u_tbl}` WHERE id = %s LIMIT 1", (user_id,))
+            cursor.execute(f"SELECT id, name FROM `{u_tbl}` WHERE id = %s LIMIT 1", (user_id,))
             self_row = cursor.fetchone()
-            if self_row and self_row.get("name"):
-                assigned_user_name = self_row["name"]
+            assigned_users = [{"id": user_id, "name": (self_row.get("name") if self_row and self_row.get("name") else "Self")}]
+
+        assigned_to_str = ",".join(str(u["id"]) for u in assigned_users)
+        assigned_user_names = ", ".join(str(u["name"]) for u in assigned_users)
 
         # Strict project resolution scoped by organization_id
         project_id = None
@@ -756,7 +920,7 @@ def create_new_task(title: str, user_id: int, user_role: str = "user", descripti
 
         p_val = p_num if is_int_priority else p_norm
         s_val = 0 if is_int_status else 'Pending'
-        is_self_task = 1 if str(assigned_user_id) == str(user_id) else 0
+        is_self_task = 1 if len(assigned_users) == 1 and str(assigned_users[0]["id"]) == str(user_id) else 0
 
         next_task_number = 0
         if has_task_number and table_exists(conn, c_tbl):
@@ -792,7 +956,7 @@ def create_new_task(title: str, user_id: int, user_role: str = "user", descripti
                 0,
                 due_date,
                 user_id,
-                str(assigned_user_id),
+                assigned_to_str,
                 project_id,
                 is_self_task
             ))
@@ -809,18 +973,42 @@ def create_new_task(title: str, user_id: int, user_role: str = "user", descripti
                 0,
                 due_date,
                 user_id,
-                str(assigned_user_id),
+                assigned_to_str,
                 project_id
             ))
+        new_task_id = cursor.lastrowid
+
+        if len(assigned_users) > 1 and table_exists(conn, a_tbl):
+            for au in assigned_users:
+                try:
+                    cursor.execute(
+                        f"INSERT IGNORE INTO `{a_tbl}` (task_id, user_id, status, status_id) VALUES (%s, %s, 0, 0)",
+                        (new_task_id, int(au["id"]))
+                    )
+                except Exception as e:
+                    print("task_assignees insert note:", e)
+
+        if table_exists(conn, n_tbl):
+            for au in assigned_users:
+                if int(au["id"]) != int(user_id):
+                    try:
+                        cursor.execute(
+                            f"INSERT INTO `{n_tbl}` (user_id, message, link) VALUES (%s, %s, %s)",
+                            (int(au["id"]), f"New task assigned: {final_title}", f"/tasks/{new_task_id}")
+                        )
+                    except Exception:
+                        pass
+
         conn.commit()
 
         return {
             "success": True,
-            "taskId": cursor.lastrowid,
+            "taskId": new_task_id,
             "project_name": resolved_project_name,
-            "assigned_to_name": assigned_user_name,
+            "assigned_to_name": assigned_user_names,
+            "assigned_count": len(assigned_users),
             "organization_id": organization_id,
-            "message": f"Task #{cursor.lastrowid} ('{title}') created successfully for {assigned_user_name} in project '{resolved_project_name}'."
+            "message": f"Task #{new_task_id} ('{title}') created successfully for {assigned_user_names} in project '{resolved_project_name}'."
         }
     except Exception as e:
         return {"error": str(e)}
@@ -902,19 +1090,24 @@ def update_task_status(task_id: int, user_id: int, user_role: str = "user", stat
 @mcp.tool()
 def update_task_details(task_id: int, title: Optional[str] = None, description: Optional[str] = None,
                         priority: Optional[str] = None, due_date: Optional[str] = None, project_name: Optional[str] = None,
+                        assigned_to_email: Optional[str] = None, assigned_to_emails: Optional[Union[str, List[str]]] = None,
+                        append_assignees: bool = False, user_id: Optional[int] = None, user_role: str = "user",
                         organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
-    """Update title, description, priority, due_date, or project_name of an existing task within the active organization."""
+    """Update title, description, priority, due_date, project_name, or assignees (single/multi/group like 'all developers') of an existing task within the active organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
 
     try:
         t_tbl = get_table_name(conn, "tasks", table_prefix)
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, title FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
-        task = cursor.fetchone()
+        a_tbl = get_table_name(conn, "task_assignees", table_prefix)
+        n_tbl = get_table_name(conn, "notifications", table_prefix)
+        task = resolve_task_by_id_or_number(conn, task_id, organization_id, table_prefix)
         if not task:
             return {"error": f"Task ID {task_id} not found in this organization."}
+
+        actual_task_id = int(task["id"])
+        cursor = conn.cursor(dictionary=True)
 
         updates = []
         params = []
@@ -946,17 +1139,79 @@ def update_task_details(task_id: int, title: Optional[str] = None, description: 
             updates.append("project_id = %s")
             params.append(resolved_pid)
 
+        assignee_query = assigned_to_emails if assigned_to_emails else assigned_to_email
+        resolved_assigned_names = None
+        if assignee_query and (isinstance(assignee_query, list) or str(assignee_query).strip()):
+            matched, unmatched, visible_members = resolve_org_members_by_query(
+                conn, assignee_query, organization_id, table_prefix, user_id, user_role
+            )
+            if unmatched or not matched:
+                bad = ", ".join(unmatched) if unmatched else str(assignee_query)
+                return {
+                    "error": f"Could not resolve team member(s)/group '{bad}'. Visible assignable members: {format_member_choices_hint(visible_members)}."
+                }
+
+            final_ids: List[int] = []
+            if append_assignees:
+                for raw_id in str(task.get("assigned_to") or "").split(","):
+                    if raw_id.strip().isdigit() and int(raw_id.strip()) not in final_ids:
+                        final_ids.append(int(raw_id.strip()))
+            for m in matched:
+                if int(m["id"]) not in final_ids:
+                    final_ids.append(int(m["id"]))
+
+            updates.append("assigned_to = %s")
+            params.append(",".join(str(uid) for uid in final_ids))
+            if user_id:
+                is_self_task = 1 if len(final_ids) == 1 and final_ids[0] == int(user_id) else 0
+                updates.append("is_self_task = %s")
+                params.append(is_self_task)
+
+            if table_exists(conn, a_tbl):
+                if not append_assignees:
+                    cursor.execute(f"DELETE FROM `{a_tbl}` WHERE task_id = %s", (actual_task_id,))
+                if len(final_ids) > 1 or append_assignees:
+                    for uid in final_ids:
+                        cursor.execute(
+                            f"INSERT IGNORE INTO `{a_tbl}` (task_id, user_id, status, status_id) VALUES (%s, %s, 0, 0)",
+                            (actual_task_id, uid)
+                        )
+
+            if table_exists(conn, n_tbl):
+                for m in matched:
+                    if not user_id or int(m["id"]) != int(user_id):
+                        try:
+                            cursor.execute(
+                                f"INSERT INTO `{n_tbl}` (user_id, message, link) VALUES (%s, %s, %s)",
+                                (int(m["id"]), f"Task #{actual_task_id} assigned to you: {task['title']}", f"/tasks/{actual_task_id}")
+                            )
+                        except Exception:
+                            pass
+
+            resolved_assigned_names = ", ".join(m["name"] for m in matched)
+
         if not updates:
             return {"message": "No fields specified for update."}
 
-        params.extend([task_id, organization_id])
+        # Ensure updated_by is a scalar integer so tva_tasks_audit_update never copies multi-ID assigned_to string into INT updated_by
+        actor_id = int(user_id) if user_id else (int(task["created_by"]) if str(task.get("created_by") or "").isdigit() else None)
+        if actor_id:
+            updates.append("updated_by = %s")
+            params.append(actor_id)
+
+        params.extend([actual_task_id, organization_id])
         query = f"UPDATE `{t_tbl}` SET {', '.join(updates)} WHERE id = %s AND organization_id = %s"
         cursor.execute(query, tuple(params))
         conn.commit()
 
+        msg = f"Task #{actual_task_id} updated successfully."
+        if resolved_assigned_names:
+            msg = f"Task #{actual_task_id} updated and assigned to: {resolved_assigned_names}."
         return {
             "success": True,
-            "message": f"Task #{task_id} updated successfully."
+            "taskId": actual_task_id,
+            "assigned_to_names": resolved_assigned_names,
+            "message": msg
         }
     except Exception as e:
         return {"error": str(e)}
@@ -992,9 +1247,10 @@ def delete_task(task_id: int, organization_id: int = 1, table_prefix: Optional[s
 
 
 @mcp.tool()
-def reassign_task(task_id: int, user_id: int, assigned_to_email: str, user_role: str = "user",
+def reassign_task(task_id: int, user_id: int, assigned_to_email: Optional[str] = None,
+                  assigned_to_emails: Optional[Union[str, List[str]]] = None, user_role: str = "user",
                   organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
-    """Reassign or forward a task to another visible team member strictly within the same organization."""
+    """Reassign or assign a task to one or multiple visible team members (or a group like 'all developers') within the same organization."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
@@ -1004,45 +1260,56 @@ def reassign_task(task_id: int, user_id: int, assigned_to_email: str, user_role:
         a_tbl = get_table_name(conn, "task_assignees", table_prefix)
         f_tbl = get_table_name(conn, "task_forward_logs", table_prefix)
 
-        user_row = find_org_member_by_query(conn, assigned_to_email, organization_id, table_prefix, user_id, user_role)
-        if not user_row:
-            org_members = fetch_org_members_internal(conn, organization_id, table_prefix, user_id, user_role)
-            member_names = ", ".join([m["name"] for m in org_members]) or "None"
-            return {"error": f"User '{assigned_to_email}' is not available in your allowed department scope. Valid team members: {member_names}."}
+        assignee_query = assigned_to_emails if assigned_to_emails else assigned_to_email
+        matched, unmatched, visible_members = resolve_org_members_by_query(
+            conn, assignee_query, organization_id, table_prefix, user_id, user_role
+        )
+        if unmatched or not matched:
+            bad = ", ".join(unmatched) if unmatched else str(assignee_query)
+            return {"error": f"Could not resolve '{bad}' in your allowed department scope. Visible team members: {format_member_choices_hint(visible_members)}."}
 
-        cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, title, assigned_to FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
-        task = cursor.fetchone()
+        task = resolve_task_by_id_or_number(conn, task_id, organization_id, table_prefix)
         if not task:
             return {"error": f"Task ID {task_id} not found in this organization."}
 
-        target_id = user_row["id"]
+        actual_task_id = int(task["id"])
+        cursor = conn.cursor(dictionary=True)
 
-        try:
-            cursor.execute(
-                f"INSERT INTO `{f_tbl}` (task_id, from_user_id, to_user_id, reason) VALUES (%s, %s, %s, %s)",
-                (task_id, user_id, target_id, 'Forwarded via AI Assistant')
-            )
-        except Exception as e:
-            print("Forward log insert note:", e)
+        target_ids = [int(m["id"]) for m in matched]
+        for tid in target_ids:
+            try:
+                cursor.execute(
+                    f"INSERT INTO `{f_tbl}` (task_id, from_user_id, to_user_id, reason) VALUES (%s, %s, %s, %s)",
+                    (actual_task_id, user_id, tid, 'Assigned via AI Assistant')
+                )
+            except Exception as e:
+                print("Forward log insert note:", e)
 
-        try:
-            cursor.execute(
-                f"INSERT IGNORE INTO `{a_tbl}` (task_id, user_id, status) VALUES (%s, %s, %s)",
-                (task_id, target_id, 'Pending')
-            )
-        except Exception as e:
-            print("Task assignees insert note:", e)
+        if table_exists(conn, a_tbl):
+            cursor.execute(f"DELETE FROM `{a_tbl}` WHERE task_id = %s", (actual_task_id,))
+            if len(target_ids) > 1:
+                for tid in target_ids:
+                    try:
+                        cursor.execute(
+                            f"INSERT IGNORE INTO `{a_tbl}` (task_id, user_id, status, status_id) VALUES (%s, %s, 0, 0)",
+                            (actual_task_id, tid)
+                        )
+                    except Exception as e:
+                        print("Task assignees insert note:", e)
 
+        is_self = 1 if len(target_ids) == 1 and target_ids[0] == int(user_id) else 0
         cursor.execute(
-            f"UPDATE `{t_tbl}` SET assigned_to = %s, is_forwarded = 1, updated_by = %s WHERE id = %s AND organization_id = %s",
-            (str(target_id), user_id, task_id, organization_id)
+            f"UPDATE `{t_tbl}` SET assigned_to = %s, is_self_task = %s, updated_by = %s WHERE id = %s AND organization_id = %s",
+            (",".join(str(tid) for tid in target_ids), is_self, user_id, actual_task_id, organization_id)
         )
         conn.commit()
 
+        names_str = ", ".join(m["name"] for m in matched)
         return {
             "success": True,
-            "message": f"Task #{task_id} ('{task['title']}') forwarded to {user_row['name']} successfully."
+            "taskId": actual_task_id,
+            "assigned_to_names": names_str,
+            "message": f"Task #{actual_task_id} ('{task['title']}') assigned to {names_str} successfully."
         }
     except Exception as e:
         return {"error": str(e)}
@@ -1251,14 +1518,15 @@ def get_tools_schema():
             },
             {
                 "name": "create_new_task",
-                "description": "Create a new task in the database for a team member and project inside the current organization.",
+                "description": "Create a new task in the database for one or multiple team members (or a group like 'all developers') and project inside the current organization.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "title": {"type": "STRING", "description": "Title of the task"},
                         "description": {"type": "STRING", "description": "Detailed description of the task"},
                         "priority": {"type": "STRING", "description": "Priority: Low, Medium, High, Critical"},
-                        "assigned_to_email": {"type": "STRING", "description": "Email or exact name of team member in this organization"},
+                        "assigned_to_emails": {"type": "STRING", "description": "Comma-separated names/emails OR group phrase like 'all developers', 'all employees', or 'software'"},
+                        "assigned_to_email": {"type": "STRING", "description": "Single email or exact name if only one assignee"},
                         "project_name": {"type": "STRING", "description": "Name of an active project in this organization"},
                         "due_date": {"type": "STRING", "description": "Due date YYYY-MM-DD"}
                     },
@@ -1279,16 +1547,17 @@ def get_tools_schema():
             },
             {
                 "name": "update_task_details",
-                "description": "Update title, description, priority, due_date, or project_name of an existing task by Task ID.",
+                "description": "Update an existing task by Task ID (title, description, priority, due_date, project_name, or assignees via assigned_to_emails). Use this instead of creating a duplicate task.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "task_id": {"type": "NUMBER", "description": "ID of the task"},
+                        "task_id": {"type": "NUMBER", "description": "ID of the existing task to update"},
                         "title": {"type": "STRING", "description": "New title"},
                         "description": {"type": "STRING", "description": "New detailed description"},
                         "priority": {"type": "STRING", "description": "New priority: Low, Medium, High, Critical"},
                         "due_date": {"type": "STRING", "description": "New due date YYYY-MM-DD"},
-                        "project_name": {"type": "STRING", "description": "Optional active project name"}
+                        "project_name": {"type": "STRING", "description": "Optional active project name"},
+                        "assigned_to_emails": {"type": "STRING", "description": "Comma-separated member names/emails OR group phrase like 'all developers' to assign this task to"}
                     },
                     "required": ["task_id"]
                 }
@@ -1306,14 +1575,15 @@ def get_tools_schema():
             },
             {
                 "name": "reassign_task",
-                "description": "Reassign a task to another team member in the same organization by employee email or name.",
+                "description": "Assign or reassign an existing task to one or multiple team members (or a group like 'all developers') in the same organization.",
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
                         "task_id": {"type": "NUMBER", "description": "ID of the task"},
-                        "assigned_to_email": {"type": "STRING", "description": "Email or name of employee in this organization"}
+                        "assigned_to_emails": {"type": "STRING", "description": "Comma-separated names/emails OR group phrase like 'all developers'"},
+                        "assigned_to_email": {"type": "STRING", "description": "Single email or name"}
                     },
-                    "required": ["task_id", "assigned_to_email"]
+                    "required": ["task_id"]
                 }
             },
             {
@@ -1398,15 +1668,16 @@ def execute_tool_endpoint(req: ToolCallRequest):
     if conn:
         conn.close()
 
-    # Enforce trusted server-side tenant & user identity (prevent spoofing by model args)
-    varnames = tool_func.__code__.co_varnames
-    if "user_id" in varnames:
+    # Enforce trusted server-side tenant & user identity and filter accepted params
+    sig_params = set(inspect.signature(tool_func).parameters.keys())
+    args = {k: v for k, v in args.items() if k in sig_params}
+    if "user_id" in sig_params:
         args["user_id"] = int(user.get("id", 1))
-    if "user_role" in varnames:
+    if "user_role" in sig_params:
         args["user_role"] = user.get("role", "user")
-    if "organization_id" in varnames:
+    if "organization_id" in sig_params:
         args["organization_id"] = org_id
-    if "table_prefix" in varnames:
+    if "table_prefix" in sig_params:
         args["table_prefix"] = tbl_prefix
 
     try:

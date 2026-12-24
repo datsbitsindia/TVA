@@ -85,7 +85,9 @@ function formatToolResultToText(toolName, result, currentUser) {
     if (result.team && Array.isArray(result.team)) {
         let reply = `Team Members (${result.team.length}):\n`;
         result.team.forEach(m => {
-            reply += `- **${m.name}** (${m.email}) - ${m.role} (${m.department || ''})\n`;
+            const desigStr = m.designation ? ` · ${m.designation}` : '';
+            const deptStr = m.department ? ` (${m.department})` : '';
+            reply += `- **${m.name}** (${m.email}) - ${m.role}${desigStr}${deptStr}\n`;
         });
         return reply;
     }
@@ -220,6 +222,7 @@ async function getOrganizationAiContext(user) {
     let orgName = `Organization #${orgId}`;
     let projectNames = [];
     let teamNames = [];
+    let teamDescriptors = [];
 
     try {
         const { db } = require('../database/init');
@@ -240,10 +243,14 @@ async function getOrganizationAiContext(user) {
         projectNames = (projs || []).map(p => p.name).filter(Boolean);
 
         const rawMembers = await db.prepare(`
-            SELECT DISTINCT u.id, u.name, COALESCE(NULLIF(d.name, ''), u.department, '') AS department
+            SELECT DISTINCT u.id, u.name, u.role,
+                COALESCE(NULLIF(d.name, ''), u.department, '') AS department,
+                COALESCE(NULLIF(des.name, ''), u.designation, '') AS designation
             FROM users u
             LEFT JOIN departments d ON d.id = u.department_id
+            LEFT JOIN designations des ON des.id = u.designation_id
             WHERE u.active = 1
+              AND u.role IN ('employee', 'manager')
               AND (u.organization_id = ? OR u.id IN (SELECT user_id FROM user_organizations WHERE organization_id = ?))
             ORDER BY u.name ASC
             LIMIT 150
@@ -251,6 +258,12 @@ async function getOrganizationAiContext(user) {
         const deptScope = await departmentAccessService.getUserDepartmentScope(orgId, user);
         const visibleMembers = departmentAccessService.filterUsersByDeptScope(rawMembers || [], deptScope);
         teamNames = visibleMembers.map(m => m.name).filter(Boolean);
+        teamDescriptors = visibleMembers.map(m => {
+            const parts = [m.role];
+            if (m.designation) parts.push(`Designation: ${m.designation}`);
+            if (m.department) parts.push(`Dept: ${m.department}`);
+            return `${m.name} (${parts.join(', ')})`;
+        });
     } catch (e) {
         console.warn('getOrganizationAiContext DB warning:', e.message);
     }
@@ -270,6 +283,12 @@ async function getOrganizationAiContext(user) {
             const rawTeam = (teamRes && (teamRes.members || teamRes.team)) || [];
             if (Array.isArray(rawTeam)) {
                 teamNames = rawTeam.map(m => m.name).filter(Boolean);
+                teamDescriptors = rawTeam.map(m => {
+                    const parts = [m.role || 'employee'];
+                    if (m.designation) parts.push(`Designation: ${m.designation}`);
+                    if (m.department) parts.push(`Dept: ${m.department}`);
+                    return `${m.name} (${parts.join(', ')})`;
+                });
             }
         } catch (e) { console.warn('Context fetch get_team_members error:', e.message); }
     }
@@ -280,7 +299,7 @@ async function getOrganizationAiContext(user) {
         projectNames,
         teamNames,
         projectContextStr: projectNames.join(', '),
-        teamContextStr: teamNames.join(', ')
+        teamContextStr: teamDescriptors.length ? teamDescriptors.join(' | ') : teamNames.join(', ')
     };
 }
 
@@ -328,20 +347,20 @@ OPERATIONAL PROJECT & TASK RULES:
 3. AUTOMATIC TASK LOOKUP (NEVER ASK USER FOR TASK ID):
    - NEVER ask the user for a Task ID! End-users do not know database IDs.
    - When a user asks to update, complete, delete, reassign, or add a comment to a task by title, ALWAYS call get_user_tasks first to search the database, find the Task ID, and then perform the action!
-4. TASK CREATION CLARIFICATION:
+   - UPDATE EXISTING TASK RULE (CRITICAL): If the user mentions an existing Task ID (e.g. "task 1178") or refers to "this task" / "the task we just created" and asks to assign or change assignees, ALWAYS update that existing task using update_task_details (or reassign_task). NEVER call create_new_task to create a duplicate task!
+4. TASK CREATION & MULTI-ASSIGNEE RULE:
    - When a user asks to create a task, check if essential details (title, assignee, due date, priority) are provided.
    - If essential fields (especially assignee or project) are missing, ask polite clarifying questions BEFORE invoking create_new_task, listing ONLY the active members [${activeTeamDisplay}] and active projects [${activeProjectsDisplay}] of "${orgName}".
-   - If user mentions an employee name, verify against [${activeTeamDisplay}] or call get_team_members for "${orgName}" so only a real member of "${orgName}" is matched.
-   - If the requested person is NOT in [${activeTeamDisplay}], do NOT assign to anyone else silently — politely state that the person was not found in "${orgName}" and list the valid members: [${activeTeamDisplay}].
-5. STRICT ACTIVE PROJECT & HALLUCINATION PREVENTION RULE:
+   - MULTI-ASSIGNEE & ROLE/DESIGNATION GROUPS: You CAN assign a task to multiple people OR an entire role/designation/department group (e.g. "all developers", "all employees", "ashish, chintan, vikas") by passing the group phrase ("all developers") or comma-separated member names/emails in assigned_to_emails!
+   - NEVER silently replace a group request (like "all developers") or an unclear name with a single random person! If a tool returns an error or no members match that designation/group, report the exact issue and list the valid members with their designations.
+   - Admins are NOT assignable to tasks — only assign to employees or managers from [${activeTeamDisplay}].
+5. STRICT ACTIVE PROJECT & VOICE TYPO MATCHING RULE:
    - Tasks CAN ONLY be assigned to the REAL ACTIVE PROJECTS of "${orgName}" listed above: [${activeProjectsDisplay}]!
-   - NEVER invent, guess, or label a word (such as "videos", "photo", "demo", "meeting", "test", "DBMS") as a project name unless it is explicitly in [${activeProjectsDisplay}]!
-   - ONLY pass project_name to create_new_task IF the user explicitly specified a valid project name from [${activeProjectsDisplay}].
-   - If the user specifies a non-existing project, respond directly and politely:
-     "No active project with that name exists in ${orgName}. Currently active projects are: [${activeProjectsDisplay}]. Please assign the task to one of these active projects."
+   - NEVER invent or use a project name that is not in [${activeProjectsDisplay}].
+   - Voice messages can have minor phonetic typos (e.g. "Chetan dot project" transcribed as "Chetan road Project", or "assign" transcribed as "Aisa in"). Intelligently interpret intent and match approximate spoken project/member names to [${activeProjectsDisplay}] and [${activeTeamDisplay}] when clear (or confirm politely if unsure).
    - When asking clarifying questions for missing task details, ask: "Which project in ${orgName} would you like to assign this task to? Active projects: [${activeProjectsDisplay}]."
    - "TVA" IS THE APPLICATION SYSTEM NAME (Task & Velocity Administration), NOT A PROJECT! NEVER assume "TVA" is a project name.
-   - In your final message, ONLY report the exact project name and assignee returned by create_new_task tool!
+   - In your final message, ONLY report the exact project name and exact assignee(s) returned by the tool!
 6. TASK STATUS PERMISSION RULE:
    - ONLY assigned team members (or Admin) can change a task's status or mark it Completed.
    - If a Manager/Creator asks to mark a task as Completed that is assigned to someone else, pass user_id and user_role to update_task_status tool. If tool returns Permission Denied, explain politely that only the assigned employee (or Admin) can mark their assigned tasks as Completed.
@@ -426,21 +445,21 @@ async function processWithOpenRouter(user, message, existingHistory, toolsDeclar
                 messages.push(choice);
 
                 if (choice.tool_calls && choice.tool_calls.length > 0) {
-                    const callObj = choice.tool_calls[0];
-                    const call = callObj.function;
-                    const toolCallId = callObj.id || `call_${Date.now()}`;
-                    if (!callObj.id) callObj.id = toolCallId;
+                    for (const callObj of choice.tool_calls) {
+                        const call = callObj.function;
+                        const toolCallId = callObj.id || `call_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                        if (!callObj.id) callObj.id = toolCallId;
 
-                    const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : (call.arguments || {});
-                    const toolResult = await executeTool(call.name, args, user);
-                    lastToolResult = toolResult;
+                        const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : (call.arguments || {});
+                        const toolResult = await executeTool(call.name, args, user);
+                        lastToolResult = toolResult;
 
-                    messages.push({
-                        role: "tool",
-                        tool_call_id: toolCallId,
-                        content: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult)
-                    });
-
+                        messages.push({
+                            role: "tool",
+                            tool_call_id: toolCallId,
+                            content: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult)
+                        });
+                    }
                     continue;
                 }
 
@@ -545,20 +564,21 @@ async function processWithGroq(user, message, existingHistory, toolsDeclaration,
 
                 // Check if LLM requested tool execution
                 if (choice.tool_calls && choice.tool_calls.length > 0) {
-                    const callObj = choice.tool_calls[0];
-                    const call = callObj.function;
-                    const toolCallId = callObj.id || `call_${Date.now()}`;
-                    if (!callObj.id) callObj.id = toolCallId;
+                    for (const callObj of choice.tool_calls) {
+                        const call = callObj.function;
+                        const toolCallId = callObj.id || `call_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+                        if (!callObj.id) callObj.id = toolCallId;
 
-                    const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : (call.arguments || {});
-                    const toolResult = await executeTool(call.name, args, user);
-                    lastToolResult = toolResult;
+                        const args = typeof call.arguments === 'string' ? JSON.parse(call.arguments || '{}') : (call.arguments || {});
+                        const toolResult = await executeTool(call.name, args, user);
+                        lastToolResult = toolResult;
 
-                    messages.push({
-                        role: "tool",
-                        tool_call_id: toolCallId,
-                        content: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult)
-                    });
+                        messages.push({
+                            role: "tool",
+                            tool_call_id: toolCallId,
+                            content: typeof toolResult === 'string' ? toolResult : JSON.stringify(toolResult)
+                        });
+                    }
 
                     // Continue loop so LLM can process toolResult and issue follow-up action or text!
                     continue;
@@ -647,27 +667,23 @@ async function processUserMessage(user, message, existingHistory = []) {
                     config: chatConfig
                 });
 
-                const initialRes = await chat.sendMessage({ message });
-
-                if (initialRes.functionCalls && initialRes.functionCalls.length > 0) {
-                    const call = initialRes.functionCalls[0];
-                    const toolResult = await executeTool(call.name, call.args, user);
-
-                    const followUpRes = await chat.sendMessage({
-                        message: [
-                            {
-                                functionResponse: {
-                                    name: call.name,
-                                    response: toolResult
-                                }
+                let currentRes = await chat.sendMessage({ message });
+                for (let step = 0; step < 4; step++) {
+                    if (!currentRes.functionCalls || currentRes.functionCalls.length === 0) break;
+                    const toolResponses = [];
+                    for (const call of currentRes.functionCalls) {
+                        const toolResult = await executeTool(call.name, call.args, user);
+                        toolResponses.push({
+                            functionResponse: {
+                                name: call.name,
+                                response: toolResult
                             }
-                        ]
-                    });
-
-                    return { reply: followUpRes.text || JSON.stringify(toolResult) };
+                        });
+                    }
+                    currentRes = await chat.sendMessage({ message: toolResponses });
                 }
 
-                return { reply: initialRes.text || 'Done.' };
+                return { reply: currentRes.text || 'Done.' };
             } catch (err) {
                 lastError = err;
                 console.warn(`Model ${mName} attempt ${attempt} failed:`, err.message || err);
@@ -730,7 +746,7 @@ async function transcribeAudioWithGroq(audioBuffer, filename = 'speech.webm', us
         const blob = new Blob([audioBuffer], { type: mimeType });
         formData.append('file', blob, filename || `voice.${ext}`);
         formData.append('model', 'whisper-large-v3-turbo');
-        formData.append('prompt', `TVA Task Manager voice transcription. Names: ${teamContext}. Projects: ${projectContext}. Transcribe words accurately in English or Hinglish.`);
+        formData.append('prompt', `TVA Task Manager voice command. Common words: assign, reassign, update task, task ID, all developers, all employees, pending, in progress, completed, priority, due date. Projects: ${projectContext}. Team Members: ${teamContext}. Transcribe words cleanly in English or Hinglish.`);
 
         const res = await fetch('https://api.groq.com/openai/v1/audio/transcriptions', {
             method: 'POST',
