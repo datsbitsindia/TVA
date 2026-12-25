@@ -2,7 +2,6 @@ const fs = require('fs');
 const path = require('path');
 const { db } = require('../database/init');
 
-let admin = null;
 let messaging = null;
 let initAttempted = false;
 
@@ -10,16 +9,18 @@ function initFirebase() {
     if (initAttempted) return messaging;
     initAttempted = true;
 
+    let appMod, msgMod;
     try {
-        admin = require('firebase-admin');
+        appMod = require('firebase-admin/app');
+        msgMod = require('firebase-admin/messaging');
     } catch (err) {
         console.warn('[FCM] firebase-admin package not installed yet:', err.message);
         return null;
     }
 
     try {
-        if (admin.apps && admin.apps.length > 0) {
-            messaging = admin.messaging();
+        if (appMod.getApps().length > 0) {
+            messaging = msgMod.getMessaging();
             return messaging;
         }
 
@@ -39,10 +40,10 @@ function initFirebase() {
             return null;
         }
 
-        admin.initializeApp({
-            credential: admin.credential.cert(serviceAccount)
+        appMod.initializeApp({
+            credential: appMod.cert(serviceAccount)
         });
-        messaging = admin.messaging();
+        messaging = msgMod.getMessaging();
         console.log('[FCM] Firebase Admin initialized for project:', serviceAccount.project_id);
         return messaging;
     } catch (err) {
