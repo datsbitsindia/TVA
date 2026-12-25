@@ -363,8 +363,7 @@ async function switchNotifFilter(nextFilter) {
 
     try {
         const url = new URL(window.location.href);
-        if (currentNotifFilter === 'unread') url.searchParams.set('filter', 'unread');
-        else url.searchParams.delete('filter');
+        url.searchParams.set('filter', currentNotifFilter);
         window.history.replaceState({}, '', url.toString());
     } catch (e) {}
 
