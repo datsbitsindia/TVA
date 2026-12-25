@@ -1270,6 +1270,9 @@ document.addEventListener('submit', async function(e) {
                 isInitialSync = false;
                 lastTaskId = data.maxTaskId || lastTaskId;
                 lastNotifId = data.maxNotifId || lastNotifId;
+                if (window.AndroidNotifier && typeof window.AndroidNotifier.syncLastNotifId === 'function' && lastNotifId > 0) {
+                    try { window.AndroidNotifier.syncLastNotifId(Number(lastNotifId)); } catch (e) {}
+                }
                 return;
             }
 
@@ -1370,6 +1373,19 @@ document.addEventListener('submit', async function(e) {
                 toDispatch.forEach(n => {
                     const cleanMsg = String(n.message || '').trim();
                     if (!cleanMsg) return;
+
+                    // 0. Native TVA Android App (WebView bridge -> Android System Notification)
+                    if (window.AndroidNotifier && typeof window.AndroidNotifier.showNotification === 'function') {
+                        try {
+                            window.AndroidNotifier.showNotification(
+                                Number(n.id) || Date.now(),
+                                'TVA',
+                                cleanMsg,
+                                n.link || '/notifications'
+                            );
+                            return;
+                        } catch (err) {}
+                    }
 
                     // 1. Native TVA Desktop App (WebView2 bridge -> Windows Tray/Toast)
                     if (window.chrome && window.chrome.webview && typeof window.chrome.webview.postMessage === 'function') {
