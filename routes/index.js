@@ -18,7 +18,10 @@ router.get('/download/apk',(req,res)=>{const path=require('path');const apkFile=
 const master=require('../controllers/masterController');
 const liveSync=require('../controllers/liveSyncController');
 const orgController=require('../controllers/organizationController');
+const fcmService=require('../services/fcmService');
 router.get('/api/live-check',requireAuth,liveSync.checkUpdates);
+router.post('/api/fcm/register',requireAuth,async(req,res)=>{try{const token=req.body&&req.body.token;const platform=(req.body&&req.body.platform)||'android';if(!token){return res.status(400).json({success:false,error:'Missing token'});}await fcmService.registerToken(req.session.user.id,token,platform);res.json({success:true});}catch(err){res.status(500).json({success:false,error:err.message});}});
+router.post('/api/fcm/unregister',async(req,res)=>{try{const token=req.body&&req.body.token;const uid=req.session&&req.session.user?req.session.user.id:0;if(token){await fcmService.unregisterToken(uid,token);}res.json({success:true});}catch(err){res.status(500).json({success:false,error:err.message});}});
 router.post('/api/organization/switch',requireAuth,orgController.switchOrganization);
 router.post('/api/account/add', auth.addAccount);
 router.post('/api/account/switch-profile', auth.switchProfile);

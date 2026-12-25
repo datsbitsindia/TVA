@@ -35,6 +35,8 @@ Thumbs.db
 __pycache__/
 *.pyc
 
-# AWS Keys (NEVER push these)
+# AWS & Firebase Keys (NEVER push these)
 *.pem
 aws/
+firebase-service-account.json
+*firebase-adminsdk*.json

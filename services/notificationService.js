@@ -1,4 +1,5 @@
 const { db } = require('../database/init');
+const fcmService = require('./fcmService');
 
 async function notify(userId, message, link='', createdBy=null) {
     if (!userId) return;
@@ -6,7 +7,13 @@ async function notify(userId, message, link='', createdBy=null) {
     const validCreatedBy = (createdBy && Number(createdBy)) ? Number(createdBy) : null;
     for (const uid of targetIds) {
         try {
-            await db.prepare('INSERT INTO notifications(user_id,message,link,created_by) VALUES(?,?,?,?)').run(uid, message, link, validCreatedBy);
+            const res = await db.prepare('INSERT INTO notifications(user_id,message,link,created_by) VALUES(?,?,?,?)').run(uid, message, link, validCreatedBy);
+            fcmService.sendPushToUser(uid, {
+                notifId: res?.lastInsertRowid || 0,
+                title: 'TVA',
+                body: message,
+                link
+            }).catch(() => {});
         } catch(e) {
             console.error('Notification insert error:', e);
         }

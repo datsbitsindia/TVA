@@ -4,7 +4,7 @@ const config = require('../config');
 let pool;
 
 const prefix = config.tablePrefix || 'tva_';
-const names = ['organizations', 'organization_task_counters', 'user_organizations', 'users', 'projects', 'project_updates', 'tasks', 'task_assignees', 'task_forward_logs', 'comments', 'attachments', 'notifications', 'activity_logs', 'sessions', 'daily_routines', 'daily_routine_logs', 'notes', 'departments', 'designations', 'project_assignees', 'priorities', 'statuses', 'audit_events', 'task_time_logs', 'task_reminders'];
+const names = ['organizations', 'organization_task_counters', 'user_organizations', 'users', 'projects', 'project_updates', 'tasks', 'task_assignees', 'task_forward_logs', 'comments', 'attachments', 'notifications', 'fcm_tokens', 'activity_logs', 'sessions', 'daily_routines', 'daily_routine_logs', 'notes', 'departments', 'designations', 'project_assignees', 'priorities', 'statuses', 'audit_events', 'task_time_logs', 'task_reminders'];
 
 function sqlName(sql) {
     let value = sql;
@@ -286,6 +286,20 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
             INDEX idx_rem_active(is_active)
         ) ENGINE=InnoDB`);
     } catch(e) { console.error('task_reminders table migration note:', e.message); }
+
+    // --- FCM Push Device Tokens table ---
+    try {
+        await pool.query(`CREATE TABLE IF NOT EXISTS ${prefix}fcm_tokens (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            user_id INT NOT NULL,
+            token VARCHAR(512) NOT NULL UNIQUE,
+            platform VARCHAR(32) NOT NULL DEFAULT 'android',
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            FOREIGN KEY(user_id) REFERENCES ${prefix}users(id) ON DELETE CASCADE,
+            INDEX idx_fcm_user(user_id)
+        ) ENGINE=InnoDB`);
+    } catch(e) { console.error('fcm_tokens table migration note:', e.message); }
 
     // --- Multi-org migration (Unomok as org 1) ---
     await migrateMultiOrg();
