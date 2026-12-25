@@ -677,7 +677,7 @@ body.dark .user-pill {
 }
 
 .chat-messages-container {
-    max-height: 380px;
+    max-height: clamp(380px, 60vh, 620px);
     overflow-y: auto;
     display: flex;
     flex-direction: column;
@@ -940,7 +940,8 @@ body.dark .user-pill {
 
 .chat-attachments-list {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
+    flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 6px;
 }
@@ -948,18 +949,18 @@ body.dark .user-pill {
 .chat-media-video-wrap {
     position: relative;
     display: inline-block;
-    border-radius: 12px;
+    border-radius: 10px;
     overflow: hidden;
     background: rgba(15, 23, 42, 0.08);
-    max-width: 280px;
+    max-width: 210px;
 }
 .chat-media-img {
     display: block;
-    max-width: 280px;
-    max-height: 240px;
+    max-width: 210px;
+    max-height: 175px;
     width: 100%;
     object-fit: cover;
-    border-radius: 12px;
+    border-radius: 10px;
     cursor: pointer;
 }
 .chat-photo-hd-badge {
@@ -1007,10 +1008,10 @@ body.dark .user-pill {
 }
 .chat-media-video {
     display: block;
-    max-width: 280px;
-    max-height: 220px;
+    max-width: 230px;
+    max-height: 180px;
     width: 100%;
-    border-radius: 12px;
+    border-radius: 10px;
     background: #000000;
 }
 .chat-media-overlay-bar {
@@ -1309,9 +1310,10 @@ html.dark-theme .chat-doc-meta {
     margin: 0;
 }
 .chat-messages-container {
-    max-height: 220px;
-    padding: 8px !important;
-    gap: 6px;
+    min-height: 0;
+    max-height: clamp(380px, 60vh, 620px);
+    padding: 12px 14px !important;
+    gap: 10px;
 }
 .chat-bubble {
     padding: 7px 10px !important;
@@ -1504,9 +1506,10 @@ a[href="/notifications"] .badge {
     margin: 0;
 }
 .chat-messages-container {
-    max-height: 220px;
-    padding: 8px !important;
-    gap: 6px;
+    min-height: 0;
+    max-height: clamp(380px, 60vh, 620px);
+    padding: 12px 14px !important;
+    gap: 10px;
 }
 .chat-bubble {
     padding: 7px 10px !important;
@@ -2690,6 +2693,48 @@ html:not(.dark-theme) body .tva-add-modal-card {
     border-radius: 18px !important;
     box-shadow: 0 24px 70px rgba(15, 23, 42, 0.28) !important;
     color: #0b1d3a !important;
+}
+
+/* Assignee List See More / See Less Controls */
+.assignee-collapsed {
+    display: none !important;
+}
+.task-team-assignees-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    margin-bottom: 8px;
+}
+.tva-see-more-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-top: 4px;
+    padding: 2px 9px;
+    border-radius: 99px;
+    background: #eff6ff;
+    color: #2563eb;
+    border: 1px solid #bfdbfe;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background 0.15s ease, color 0.15s ease;
+}
+.task-team-assignees-header .tva-see-more-btn,
+.compact-note .tva-see-more-btn {
+    margin-top: 0;
+}
+.tva-see-more-btn:hover {
+    background: #dbeafe;
+    color: #1d4ed8;
+}
+html.dark-theme .tva-see-more-btn {
+    background: rgba(59, 130, 246, 0.18);
+    color: #93c5fd;
+    border-color: rgba(147, 197, 253, 0.3);
 }
 
 

@@ -238,9 +238,23 @@
         </div>
     <% } %>
 
+    <%
+      const assignedParts = String(formatShortName(task.assigned_name) || '').split(',').map(s => s.trim()).filter(Boolean);
+      const rawAssignedParts = String(task.assigned_name || '').split(',').map(s => s.trim()).filter(Boolean);
+      const maxInlineNames = 3;
+      const maxVisibleChips = 6;
+    %>
     <div class="task-info-grid">
         <div><small>Assigned By</small><b><%= formatShortName(task.creator_name) %></b></div>
-        <div><small>Assigned To</small><b><%= formatShortName(task.assigned_name) %></b></div>
+        <div>
+            <small>Assigned To</small>
+            <% if (assignedParts.length > maxInlineNames) { %>
+                <b><%= assignedParts.slice(0, maxInlineNames).join(', ') %><span id="assigned-to-extra" class="assignee-collapsed">, <%= assignedParts.slice(maxInlineNames).join(', ') %></span></b>
+                <button type="button" class="tva-see-more-btn" data-expand-target="assigned-to-extra" data-more-label="See more (+<%= assignedParts.length - maxInlineNames %>)" data-less-label="See less">See more (+<%= assignedParts.length - maxInlineNames %>)</button>
+            <% } else { %>
+                <b><%= formatShortName(task.assigned_name) %></b>
+            <% } %>
+        </div>
         <div><small>Due Date</small><b><%= formatDate(task.due_date) %></b></div>
         <div>
             <small>Priority</small>
@@ -265,10 +279,15 @@
 
     <% if (typeof taskAssignees !== 'undefined' && taskAssignees.length > 0) { %>
         <div class="task-team-assignees-box" style="margin-top:14px; padding:12px 14px; background:#f8fafc; border-radius:12px; border:1px solid #e2e8f0;">
-            <small style="font-weight:700; color:#475569; display:block; margin-bottom:8px;">Assigned Team Members (<%= taskAssignees.length %>) & Individual Status</small>
-            <div style="display:flex; flex-wrap:wrap; gap:8px;">
-                <% taskAssignees.forEach(a => { %>
-                    <div class="task-assignee-chip" style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #cbd5e1; padding:6px 12px; border-radius:99px; font-size:12px; font-weight:600;">
+            <div class="task-team-assignees-header">
+                <small style="font-weight:700; color:#475569; margin:0;">Assigned Team Members (<%= taskAssignees.length %>) & Individual Status</small>
+                <% if (taskAssignees.length > maxVisibleChips) { %>
+                    <button type="button" class="tva-see-more-btn" data-expand-chips="task-team-chips-list" data-more-label="See more (+<%= taskAssignees.length - maxVisibleChips %>)" data-less-label="See less">See more (+<%= taskAssignees.length - maxVisibleChips %>)</button>
+                <% } %>
+            </div>
+            <div id="task-team-chips-list" style="display:flex; flex-wrap:wrap; gap:8px;">
+                <% taskAssignees.forEach((a, idx) => { %>
+                    <div class="task-assignee-chip <%= idx >= maxVisibleChips ? 'assignee-chip-extra assignee-collapsed' : '' %>" style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #cbd5e1; padding:6px 12px; border-radius:99px; font-size:12px; font-weight:600;">
                         <i class="fa-solid <%= a.role === 'manager' ? 'fa-user-tie' : 'fa-user' %>" style="color:#6366f1;"></i>
                         <span><%= a.name %></span>
                         <span class="status-chip assignee-chip-user-<%= a.user_id %> <%= a.status.toLowerCase().replaceAll(' ','-') %>" data-user-id="<%= a.user_id %>" style="font-size:10px; padding:2px 8px;"><%= a.status %></span>
@@ -325,7 +344,14 @@
         </form>
     <% } else { %>
         <p class="muted compact-note" style="margin-top:10px; color:#475569;">
-            <i class="fa-solid fa-user-check" style="color:#6366f1;"></i> Task assigned to <b><%= task.assigned_name %></b>. Status can be updated by assigned colleagues.
+            <i class="fa-solid fa-user-check" style="color:#6366f1;"></i>
+            <% if (rawAssignedParts.length > maxInlineNames) { %>
+                Task assigned to <b><%= rawAssignedParts.slice(0, maxInlineNames).join(', ') %><span id="assigned-note-extra" class="assignee-collapsed">, <%= rawAssignedParts.slice(maxInlineNames).join(', ') %></span></b>
+                <button type="button" class="tva-see-more-btn" data-expand-target="assigned-note-extra" data-more-label="See more (+<%= rawAssignedParts.length - maxInlineNames %>)" data-less-label="See less">See more (+<%= rawAssignedParts.length - maxInlineNames %>)</button>.
+            <% } else { %>
+                Task assigned to <b><%= task.assigned_name %></b>.
+            <% } %>
+            Status can be updated by assigned colleagues.
         </p>
     <% } %>
 
@@ -1774,6 +1800,27 @@ function initTaskMentionSystem(chatForm, textarea) {
     // Initial load
     loadSummary();
 })();
+
+document.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-expand-target], [data-expand-chips]');
+    if (!btn) return;
+    const isExpanded = btn.getAttribute('data-expanded') === '1';
+    const nextExpanded = !isExpanded;
+    const textTargetId = btn.getAttribute('data-expand-target');
+    const chipsTargetId = btn.getAttribute('data-expand-chips');
+    if (textTargetId) {
+        const el = document.getElementById(textTargetId);
+        if (el) el.classList.toggle('assignee-collapsed', !nextExpanded);
+    }
+    if (chipsTargetId) {
+        const box = document.getElementById(chipsTargetId);
+        if (box) {
+            box.querySelectorAll('.assignee-chip-extra').forEach(ch => ch.classList.toggle('assignee-collapsed', !nextExpanded));
+        }
+    }
+    btn.setAttribute('data-expanded', nextExpanded ? '1' : '0');
+    btn.textContent = nextExpanded ? btn.getAttribute('data-less-label') : btn.getAttribute('data-more-label');
+});
 </script>
 <%- include('partials/task-modal') %>
 <%- include('partials/foot') %>
