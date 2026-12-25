@@ -1220,8 +1220,8 @@ def update_task_details(task_id: int, title: Optional[str] = None, description: 
 
 
 @mcp.tool()
-def delete_task(task_id: int, organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
-    """Delete a task permanently from the database strictly within the user's organization."""
+def delete_task(task_id: int, user_id: Optional[int] = None, organization_id: int = 1, table_prefix: Optional[str] = None) -> dict:
+    """Delete a task permanently from the database strictly by its creator and only if not Completed."""
     conn = get_db_connection()
     if not conn:
         return {"error": "Database connection failed."}
@@ -1229,12 +1229,18 @@ def delete_task(task_id: int, organization_id: int = 1, table_prefix: Optional[s
     try:
         t_tbl = get_table_name(conn, "tasks", table_prefix)
         cursor = conn.cursor(dictionary=True)
-        cursor.execute(f"SELECT id, title FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
-        task = cursor.fetchone()
+        task = resolve_task_by_id_or_number(conn, task_id, organization_id, table_prefix)
         if not task:
             return {"error": f"Task ID {task_id} not found in this organization."}
 
-        cursor.execute(f"DELETE FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (task_id, organization_id))
+        actual_id = int(task["id"])
+        is_completed = str(task.get("status") or "").strip().lower() in ("completed", "2") or str(task.get("status_id") or "") == "2"
+        if is_completed:
+            return {"error": f"Task #{task_id} ('{task['title']}') is Completed and cannot be deleted."}
+        if user_id and int(task.get("created_by") or 0) != int(user_id):
+            return {"error": f"Only the user who assigned Task #{task_id} can delete it."}
+
+        cursor.execute(f"DELETE FROM `{t_tbl}` WHERE id = %s AND organization_id = %s", (actual_id, organization_id))
         conn.commit()
         return {
             "success": True,

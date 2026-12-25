@@ -2778,6 +2778,15 @@ html.dark-theme .tva-see-more-btn:hover {
     }
 }
 
+.status-update-form .btn:disabled,
+#task-status-submit-btn:disabled {
+    opacity: 0.45 !important;
+    cursor: not-allowed !important;
+    pointer-events: none !important;
+    box-shadow: none !important;
+    filter: grayscale(25%);
+}
+
 
 
 

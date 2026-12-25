@@ -1203,11 +1203,15 @@ exports.remove = async (req, res) => {
         return res.status(403).render('error', { message: 'Admin can only view tasks. Task deletion is disabled in Updates.' });
     }
 
-    const canDelete = req.session.user.id === task.created_by ||
-                      String(task.assigned_to || '').split(',').includes(String(req.session.user.id));
+    const isTaskCompleted = ['completed', '2'].includes(String(task.status || '').toLowerCase().trim()) || Number(task.status_id) === 2;
+    if (isTaskCompleted) {
+        return res.status(403).render('error', { message: 'Completed tasks cannot be deleted.' });
+    }
+
+    const canDelete = Number(req.session.user.id) === Number(task.created_by);
 
     if (!canDelete) {
-        return res.status(403).render('error', { message: 'Only the task creator, manager, or assigned user can delete this task.' });
+        return res.status(403).render('error', { message: 'Only the task assigner (creator) can delete this task.' });
     }
 
     // Delete comments, attachments (including Cloudinary assets) & assignees

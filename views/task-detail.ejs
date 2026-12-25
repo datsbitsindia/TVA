@@ -79,12 +79,18 @@
                 </button>
             <% } %>
 
-            <% const canEditOrDelete = user.role !== 'admin' && (Number(task.created_by) === Number(user.id) || Number(task.manager_id) === Number(user.id) || assignedIds.includes(String(user.id))); %>
+            <%
+              const isTaskCompleted = ['completed', '2'].includes(String(task.status || '').toLowerCase().trim()) || Number(task.status_id) === 2;
+              const canEditOrDelete = user.role !== 'admin' && (Number(task.created_by) === Number(user.id) || Number(task.manager_id) === Number(user.id) || assignedIds.includes(String(user.id)));
+              const canDeleteTask = user.role !== 'admin' && Number(task.created_by) === Number(user.id) && !isTaskCompleted;
+            %>
             <% if (canEditOrDelete) { %>
                 <button type="button" class="task-action-pill edit-pill" data-open="edit-task-modal">
                     <i class="fa-solid fa-pen"></i> Edit Task
                 </button>
-                <form action="/tasks/<%= task.id %>/delete" method="post" data-confirm="Delete this task? Assigned user will be notified." style="margin:0;display:inline-flex;">
+            <% } %>
+            <% if (canDeleteTask) { %>
+                <form id="delete-task-form" action="/tasks/<%= task.id %>/delete" method="post" data-confirm="Delete this task? Assigned user will be notified." style="margin:0;display:inline-flex;">
                     <button type="submit" class="task-action-pill delete-pill">
                         <i class="fa-solid fa-trash"></i> Delete
                     </button>
@@ -332,15 +338,16 @@
     <% if (isCurrentUserAssigned) { %>
         <% const myAssigneeRecord = (typeof taskAssignees !== 'undefined' && taskAssignees.find(a => Number(a.user_id) === Number(user.id))) || null; %>
         <% const currentMyStatus = myAssigneeRecord ? myAssigneeRecord.status : task.status; %>
-        <form action="/tasks/<%= task.id %>/status" method="post" class="status-update-form" style="margin-top:14px; display:flex; align-items:flex-end; gap:10px;">
+        <% const isMyStatusCompleted = String(currentMyStatus || '').trim().toLowerCase() === 'completed'; %>
+        <form action="/tasks/<%= task.id %>/status" method="post" class="status-update-form" data-saved-status="<%= currentMyStatus %>" style="margin-top:14px; display:flex; align-items:flex-end; gap:10px;">
             <label style="flex:1; margin:0;">Change My Status
-                <select name="status" style="margin-top:4px;">
+                <select name="status" id="task-status-select" style="margin-top:4px;">
                     <% ['Pending','In Progress','Completed','Cancelled'].forEach(x=>{ %>
                         <option <%= currentMyStatus===x?'selected':'' %>><%= x %></option>
                     <% }) %>
                 </select>
             </label>
-            <button class="btn primary"><i class="fa-solid fa-check"></i> Update My Status</button>
+            <button type="submit" id="task-status-submit-btn" class="btn primary" <%= isMyStatusCompleted ? 'disabled' : '' %>><i class="fa-solid fa-check"></i> Update My Status</button>
         </form>
     <% } else { %>
         <p class="muted compact-note" style="margin-top:10px; color:#475569;">
@@ -812,10 +819,29 @@ window.addEventListener('DOMContentLoaded', () => {
 
     const statusForm = document.querySelector('.status-update-form');
     if (statusForm) {
+        const statusSelect = statusForm.querySelector('select[name="status"]');
+        const statusBtn = statusForm.querySelector('#task-status-submit-btn') || statusForm.querySelector('button');
+        const originalBtnHtml = statusBtn ? statusBtn.innerHTML : '';
+
+        function syncStatusSubmitBtn() {
+            if (!statusBtn || !statusSelect) return;
+            const saved = String(statusForm.dataset.savedStatus || '').trim().toLowerCase();
+            const chosen = String(statusSelect.value || '').trim().toLowerCase();
+            if (saved === 'completed') {
+                statusBtn.disabled = (chosen !== 'pending' && chosen !== 'in progress');
+            } else {
+                statusBtn.disabled = false;
+            }
+        }
+
+        if (statusSelect) {
+            statusSelect.addEventListener('change', syncStatusSubmitBtn);
+        }
+        syncStatusSubmitBtn();
+
         statusForm.addEventListener('submit', async (e) => {
             e.preventDefault();
-            const btn = statusForm.querySelector('button');
-            const originalBtnHtml = btn.innerHTML;
+            const btn = statusBtn;
             btn.disabled = true;
             btn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Updating...';
 
@@ -848,6 +874,15 @@ window.addEventListener('DOMContentLoaded', () => {
                         myAssigneeChip.className = `status-chip assignee-chip-user-${myUserId} ` + data.myStatus.toLowerCase().replaceAll(' ', '-');
                     }
 
+                    if (data.myStatus) {
+                        statusForm.dataset.savedStatus = data.myStatus;
+                    }
+                    const delForm = document.getElementById('delete-task-form');
+                    if (delForm && data.overallStatus) {
+                        const isNowCompleted = String(data.overallStatus).trim().toLowerCase() === 'completed';
+                        delForm.style.display = isNowCompleted ? 'none' : 'inline-flex';
+                    }
+
                     if (window.showToast) {
                         const updatedStatusStr = data.myStatus || data.overallStatus || 'updated';
                         window.showToast('Update successful', `Task status updated to "${updatedStatusStr}".`, 3500);
@@ -871,18 +906,18 @@ window.addEventListener('DOMContentLoaded', () => {
                         }
                     }
                 } else {
-                    btn.disabled = false;
                     btn.innerHTML = originalBtnHtml;
+                    syncStatusSubmitBtn();
                     statusForm.submit();
                 }
             } catch (err) {
                 console.error('Status update error:', err);
-                btn.disabled = false;
                 btn.innerHTML = originalBtnHtml;
+                syncStatusSubmitBtn();
                 statusForm.submit();
             } finally {
-                btn.disabled = false;
                 btn.innerHTML = originalBtnHtml;
+                syncStatusSubmitBtn();
             }
         });
     }
