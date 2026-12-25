@@ -2739,6 +2739,45 @@ html.dark-theme .tva-see-more-btn:hover {
     color: #e2e8f0;
 }
 
+/* Mobile-only: 2 members per row in Assigned Team Members list */
+@media (max-width: 768px) {
+    #task-team-chips-list {
+        display: grid !important;
+        grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
+        gap: 6px !important;
+    }
+    #task-team-chips-list .task-assignee-chip:not(.assignee-collapsed) {
+        display: flex !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        width: 100% !important;
+        min-width: 0 !important;
+        padding: 5px 8px !important;
+        gap: 4px !important;
+        font-size: 11px !important;
+        box-sizing: border-box !important;
+    }
+    #task-team-chips-list .task-assignee-chip > i {
+        font-size: 10px !important;
+        flex-shrink: 0;
+    }
+    #task-team-chips-list .task-assignee-chip > span:first-of-type {
+        flex: 1 1 auto;
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+    #task-team-chips-list .task-assignee-chip .status-chip {
+        font-size: 9px !important;
+        padding: 2px 6px !important;
+        line-height: 1.2 !important;
+        flex-shrink: 0 !important;
+        white-space: nowrap !important;
+        margin: 0 !important;
+    }
+}
+
 
 
 
