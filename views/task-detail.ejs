@@ -241,8 +241,8 @@
     <%
       const assignedParts = String(formatShortName(task.assigned_name) || '').split(',').map(s => s.trim()).filter(Boolean);
       const rawAssignedParts = String(task.assigned_name || '').split(',').map(s => s.trim()).filter(Boolean);
-      const maxInlineNames = 3;
-      const maxVisibleChips = 6;
+      const maxInlineNames = 2;
+      const maxVisibleChips = 2;
     %>
     <div class="task-info-grid">
         <div><small>Assigned By</small><b><%= formatShortName(task.creator_name) %></b></div>
@@ -282,7 +282,7 @@
             <div class="task-team-assignees-header">
                 <small style="font-weight:700; color:#475569; margin:0;">Assigned Team Members (<%= taskAssignees.length %>) & Individual Status</small>
                 <% if (taskAssignees.length > maxVisibleChips) { %>
-                    <button type="button" class="tva-see-more-btn" data-expand-chips="task-team-chips-list" data-more-label="See more (+<%= taskAssignees.length - maxVisibleChips %>)" data-less-label="See less">See more (+<%= taskAssignees.length - maxVisibleChips %>)</button>
+                    <button type="button" class="tva-see-more-btn" data-expand-chips="task-team-chips-list" data-more-label="Show more (+<%= taskAssignees.length - maxVisibleChips %>)" data-less-label="Show less">Show more (+<%= taskAssignees.length - maxVisibleChips %>)</button>
                 <% } %>
             </div>
             <div id="task-team-chips-list" style="display:flex; flex-wrap:wrap; gap:8px;">
