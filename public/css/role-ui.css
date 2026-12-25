@@ -2710,31 +2710,33 @@ html:not(.dark-theme) body .tva-add-modal-card {
 .tva-see-more-btn {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    margin-top: 4px;
-    padding: 2px 9px;
-    border-radius: 99px;
-    background: #eff6ff;
-    color: #2563eb;
-    border: 1px solid #bfdbfe;
+    gap: 3px;
+    margin-top: 3px;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #64748b;
     font-size: 11px;
-    font-weight: 700;
-    line-height: 1.4;
+    font-weight: 600;
+    line-height: 1.3;
     cursor: pointer;
-    transition: background 0.15s ease, color 0.15s ease;
+    transition: color 0.15s ease;
 }
 .task-team-assignees-header .tva-see-more-btn,
 .compact-note .tva-see-more-btn {
     margin-top: 0;
 }
 .tva-see-more-btn:hover {
-    background: #dbeafe;
-    color: #1d4ed8;
+    background: transparent;
+    color: #0f172a;
+    text-decoration: underline;
 }
 html.dark-theme .tva-see-more-btn {
-    background: rgba(59, 130, 246, 0.18);
-    color: #93c5fd;
-    border-color: rgba(147, 197, 253, 0.3);
+    background: transparent;
+    color: #94a3b8;
+}
+html.dark-theme .tva-see-more-btn:hover {
+    color: #e2e8f0;
 }
 
 
