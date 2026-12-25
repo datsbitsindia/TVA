@@ -496,10 +496,10 @@
                 <input type="hidden" name="id" value="<%= task.id %>">
                 <label class="full">Project
                     <select name="project_id">
-                        <option value="">Normal Task (No Project)</option>
                         <% (typeof projects!=='undefined'?projects:[]).forEach(p=>{ %>
-                            <option value="<%= p.id %>" <%= task.project_id===p.id?'selected':'' %>><%= p.name %></option>
+                            <option value="<%= p.id %>" <%= Number(task.project_id)===Number(p.id)?'selected':'' %>><%= p.name %></option>
                         <% }) %>
+                        <option value="" <%= !task.project_id?'selected':'' %>>Normal Task (No Project)</option>
                     </select>
                 </label>
                 <label class="full">Task title
@@ -538,8 +538,8 @@
                         <% }) %>
                     </select>
                 </label>
-                <label>Estimated Hours
-                    <input type="number" name="estimated_hours" min="0" step="0.5" value="<%= task.estimated_hours||0 %>">
+                <label>Estimated Hours (Max 999)
+                    <input type="number" name="estimated_hours" min="0" max="999" step="0.01" inputmode="decimal" data-max-hours="999" placeholder="0.00" value="<%= Number(task.estimated_hours || 0).toFixed(2) %>">
                 </label>
                 <label>Due Date
                     <input type="date" name="due_date" value="<%= task.due_date?new Date(task.due_date).toISOString().split('T')[0]:'' %>" required>

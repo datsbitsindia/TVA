@@ -308,7 +308,7 @@ exports.list = async (req, res, next) => {
         const managers = departmentAccessService.filterUsersByDeptScope(rawManagers, deptScope);
 
         const reportingUsers = await db.prepare("SELECT id,name,role,designation FROM users WHERE role IN ('manager','admin') AND active=1 AND (organization_id=? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY role, name").all(orgId, orgId);
-        const projects = await db.prepare("SELECT id,name FROM projects WHERE organization_id=? AND ((status NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled') AND status_id NOT IN (2, 3)) OR name='Self Task') ORDER BY CASE WHEN name='Self Task' THEN 0 ELSE 1 END, name").all(orgId);
+        const projects = await fetchOrgSelectableProjects(orgId);
         
         let dailyRoutines = [];
         if (u.role === 'manager' || u.role === 'admin' || u.role === 'employee') {
@@ -366,7 +366,7 @@ exports.detail = async (req, res) => {
     const deptScope = await departmentAccessService.getUserDepartmentScope(orgId, req.session.user);
     const employees = departmentAccessService.filterUsersByDeptScope(rawEmployees, deptScope);
     const managers = departmentAccessService.filterUsersByDeptScope(rawManagers, deptScope);
-    const projects = req.session.user.role === 'admin' ? await db.prepare("SELECT id,name FROM projects WHERE organization_id=? ORDER BY name").all(orgId) : await db.prepare("SELECT id,name FROM projects WHERE organization_id=? AND FIND_IN_SET(?, manager_id) > 0 ORDER BY name").all(orgId, req.session.user.id);
+    const projects = await fetchOrgSelectableProjects(orgId, task.project_id);
     const forwardLogs = await db.prepare(`
         SELECT f.*, ufrom.name as from_name, uto.name as to_name
         FROM task_forward_logs f
@@ -539,6 +539,27 @@ exports.forward = async (req, res) => {
     }
 };
 
+async function fetchOrgSelectableProjects(orgId, includeProjectId = null) {
+    const pid = Number(includeProjectId) || 0;
+    return db.prepare(`
+        SELECT id, name FROM projects
+        WHERE organization_id=?
+          AND (
+              (status NOT IN (2, 3, '2', '3', 'Completed', 'Cancelled') AND status_id NOT IN (2, 3))
+              OR name='Self Task'
+              OR id=?
+          )
+        ORDER BY CASE WHEN name='Self Task' THEN 0 ELSE 1 END, name
+    `).all(orgId, pid);
+}
+
+function sanitizeEstimatedHours(rawVal, maxHours = 999) {
+    const n = Number(rawVal);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    const clamped = Math.min(maxHours, n);
+    return Math.round(clamped * 100) / 100;
+}
+
 exports.save = async (req, res) => {
   try {
     const {
@@ -604,8 +625,9 @@ exports.save = async (req, res) => {
         const newDueStr = due_date ? String(due_date).slice(0, 10) : '';
         const dueChanged = existingDueStr !== newDueStr;
 
+        const cleanEstHours = sanitizeEstimatedHours(estimated_hours, 999);
         await db.prepare('UPDATE tasks SET project_id=?,title=?,description=?,priority=?,priority_id=?,due_date=?,assigned_to=?,estimated_hours=?,is_self_task=?,nudge_24h_sent=CASE WHEN ?=1 THEN 0 ELSE nudge_24h_sent END,escalation_4h_sent=CASE WHEN ?=1 THEN 0 ELSE escalation_4h_sent END,updated_by=? WHERE id=?').run(
-            pid, title, description, updPriorityName, updPriorityId, due_date || null, assignedToStr, Number(estimated_hours) || 0, isSelfTask, dueChanged ? 1 : 0, dueChanged ? 1 : 0, Number(req.session.user.id), id
+            pid, title, description, updPriorityName, updPriorityId, due_date || null, assignedToStr, cleanEstHours, isSelfTask, dueChanged ? 1 : 0, dueChanged ? 1 : 0, Number(req.session.user.id), id
         );
 
         for (const targetAssignee of assignees) {
@@ -676,7 +698,7 @@ exports.save = async (req, res) => {
             due_date: due_date || null,
             created_by: createdBy,
             assigned_to: assignedToStr,
-            estimated_hours: Number(estimated_hours) || 0,
+            estimated_hours: sanitizeEstimatedHours(estimated_hours, 999),
             is_self_task: isSelfTask
         });
         const taskId = taskCreationResult.id;
@@ -758,7 +780,7 @@ exports.saveRoutine = async (req, res) => {
             description,
             priorityInt,
             priorityInt,
-            Number(estimated_hours) || 0,
+            sanitizeEstimatedHours(estimated_hours, 24),
             start_date,
             end_date,
             daily_time,

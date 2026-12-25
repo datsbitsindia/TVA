@@ -2194,4 +2194,48 @@ document.addEventListener('DOMContentLoaded', () => {
         document.body.appendChild(form);
         form.submit();
     };
+
+    // Enforce bounded 2-decimal (.00) format on all Estimated Hours inputs
+    document.querySelectorAll('input[name="estimated_hours"]').forEach(function(inp) {
+        const maxHours = Number(inp.getAttribute('data-max-hours') || inp.getAttribute('max')) || 999;
+
+        const formatTwoDecimals = function() {
+            const raw = String(inp.value || '').trim();
+            if (!raw) return;
+            let num = parseFloat(raw);
+            if (!Number.isFinite(num) || num < 0) num = 0;
+            if (num > maxHours) num = maxHours;
+            inp.value = num.toFixed(2);
+        };
+
+        if (String(inp.value || '').trim() !== '') {
+            formatTwoDecimals();
+        }
+
+        inp.addEventListener('keydown', function(e) {
+            if (['e', 'E', '+', '-'].includes(e.key)) {
+                e.preventDefault();
+            }
+        });
+
+        inp.addEventListener('input', function() {
+            let v = String(inp.value || '');
+            if (!v) return;
+            const dotIdx = v.indexOf('.');
+            if (dotIdx !== -1 && v.length - dotIdx - 1 > 2) {
+                v = v.slice(0, dotIdx + 3);
+                inp.value = v;
+            }
+            const num = parseFloat(v);
+            if (Number.isFinite(num) && num > maxHours) {
+                inp.value = String(maxHours);
+            }
+        });
+
+        inp.addEventListener('blur', formatTwoDecimals);
+        const parentForm = inp.closest('form');
+        if (parentForm) {
+            parentForm.addEventListener('submit', formatTwoDecimals);
+        }
+    });
 });
