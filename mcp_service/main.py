@@ -42,8 +42,8 @@ def get_db_connection():
 # Initialize FastMCP App
 mcp = FastMCP("TVA Python Tools")
 
-STATUS_STR_TO_NUM = {'pending': 0, 'in progress': 1, 'completed': 2, 'cancelled': 3}
-STATUS_NUM_TO_STR = {0: 'Pending', 1: 'In Progress', 2: 'Completed', 3: 'Cancelled', 4: 'Planned', 5: 'Generated', 6: 'Missed'}
+STATUS_STR_TO_NUM = {'pending': 0, 'in progress': 1, 'completed': 2, 'cancelled': 3, 'closed': 3}
+STATUS_NUM_TO_STR = {0: 'Pending', 1: 'In Progress', 2: 'Completed', 3: 'Closed', 4: 'Planned', 5: 'Generated', 6: 'Missed'}
 PRIORITY_STR_TO_NUM = {
     'low': 0,
     'medium': 1, 'normal': 1,
@@ -454,8 +454,8 @@ def get_user_tasks(user_id: int, user_role: str = "user", status: Optional[str] 
                 query += " AND (t.status = 1 OR COALESCE(t.status_id, 0) = 1 OR LOWER(t.status) = 'in progress')"
             elif s_lower == 'completed':
                 query += " AND (t.status = 2 OR COALESCE(t.status_id, 0) = 2 OR LOWER(t.status) = 'completed')"
-            elif s_lower in ['cancelled', 'canceled']:
-                query += " AND (t.status = 3 OR COALESCE(t.status_id, 0) = 3 OR LOWER(t.status) IN ('cancelled', 'canceled'))"
+            elif s_lower in ['cancelled', 'canceled', 'closed']:
+                query += " AND (t.status = 3 OR COALESCE(t.status_id, 0) = 3 OR LOWER(t.status) IN ('cancelled', 'canceled', 'closed'))"
             elif s_lower == 'overdue':
                 query += " AND t.due_date IS NOT NULL AND t.due_date < CURDATE() AND COALESCE(t.status_id, 0) NOT IN (2, 3) AND LOWER(CAST(t.status AS CHAR)) NOT IN ('2', '3', 'completed', 'cancelled')"
 
@@ -1041,9 +1041,16 @@ def update_task_status(task_id: int, user_id: int, user_role: str = "user", stat
         assigned_str_ids = [int(x.strip()) for x in str(task["assigned_to"] or "").split(",") if x.strip().isdigit()]
         all_assignee_ids = set(ta_user_ids + assigned_str_ids)
 
-        if (user_role or "").lower().strip() != "admin" and user_id not in all_assignee_ids:
+        s_str = (status or "Completed").strip()
+        s_map = {'pending': 'Pending', 'in progress': 'In Progress', 'completed': 'Completed', 'cancelled': 'Cancelled', 'closed': 'Cancelled'}
+        s_norm = s_map.get(s_str.lower(), 'Completed')
+        s_num = STATUS_STR_TO_NUM.get(s_str.lower(), 2)
+
+        is_closing = s_str.lower() in ('closed', 'cancelled')
+        is_creator = int(task.get("created_by") or 0) == int(user_id)
+        if (user_role or "").lower().strip() != "admin" and user_id not in all_assignee_ids and not (is_closing and is_creator):
             return {
-                "error": f"Permission Denied: Only assigned team members or Admin can change status of Task #{task_id} ('{task['title']}'). As a Manager/Creator, you can reassign, edit details, delete, or comment on this task."
+                "error": f"Permission Denied: Only assigned team members or Admin can change status of Task #{task_id} ('{task['title']}'). As a Manager/Creator, you can close, reassign, edit details, delete, or comment on this task."
             }
 
         cursor.execute(f"SHOW COLUMNS FROM `{t_tbl}` LIKE 'status'")
@@ -1053,11 +1060,6 @@ def update_task_status(task_id: int, user_id: int, user_role: str = "user", stat
         cursor.execute(f"SHOW COLUMNS FROM `{a_tbl}` LIKE 'status'")
         col_row_sa = cursor.fetchone()
         is_int_status_a = col_row_sa and "int" in str(col_row_sa["Type"]).lower()
-
-        s_str = (status or "Completed").strip()
-        s_map = {'pending': 'Pending', 'in progress': 'In Progress', 'completed': 'Completed', 'cancelled': 'Cancelled'}
-        s_norm = s_map.get(s_str.lower(), 'Completed')
-        s_num = STATUS_STR_TO_NUM.get(s_str.lower(), 2)
 
         s_val = s_num if is_int_status else s_norm
         s_val_a = s_num if is_int_status_a else s_norm
@@ -1502,7 +1504,7 @@ def get_tools_schema():
                 "parameters": {
                     "type": "OBJECT",
                     "properties": {
-                        "status": {"type": "STRING", "description": "Filter by status: Pending, In Progress, Completed, Cancelled, or Overdue"},
+                        "status": {"type": "STRING", "description": "Filter by status: Pending, In Progress, Completed, Closed, or Overdue"},
                         "priority": {"type": "STRING", "description": "Filter by priority: Low, Medium, High, Critical"},
                         "task_type": {"type": "STRING", "description": "Filter by Dashboard tab: 'todo', 'assigned_by_me', or 'all'"},
                         "start_date": {"type": "STRING", "description": "Optional start date YYYY-MM-DD"},
@@ -1546,7 +1548,7 @@ def get_tools_schema():
                     "type": "OBJECT",
                     "properties": {
                         "task_id": {"type": "NUMBER", "description": "ID of the task"},
-                        "status": {"type": "STRING", "description": "New status: Pending, In Progress, Completed, Cancelled"}
+                        "status": {"type": "STRING", "description": "New status: Pending, In Progress, Completed, Closed"}
                     },
                     "required": ["task_id", "status"]
                 }

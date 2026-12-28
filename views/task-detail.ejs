@@ -50,7 +50,7 @@
 <% if(success){ %>
     <div class="success-toast">
         <i class="fa-solid fa-circle-check"></i>
-        <span><b>Update successful</b><small><%= success==='blocked' ? 'Blocker flagged and Manager has been notified!' : (success==='unblocked' ? 'Blocker resolved! Work can resume.' : (success==='reminder_saved' ? 'Task reminder has been scheduled successfully!' : (success==='reminder_deleted' ? 'Task reminder has been removed.' : (success==='forwarded' ? 'Task has been forwarded successfully!' : (success==='status'?'Task status has been updated.':'Your update has been posted.'))))) %></small></span>
+        <span><b>Update successful</b><small><%= success==='closed' ? 'Task has been closed.' : (success==='blocked' ? 'Blocker flagged and Manager has been notified!' : (success==='unblocked' ? 'Blocker resolved! Work can resume.' : (success==='reminder_saved' ? 'Task reminder has been scheduled successfully!' : (success==='reminder_deleted' ? 'Task reminder has been removed.' : (success==='forwarded' ? 'Task has been forwarded successfully!' : (success==='status'?'Task status has been updated.':'Your update has been posted.')))))) %></small></span>
     </div>
     <script>sessionStorage.setItem('tasks_need_refresh', '1');</script>
 <% } %>
@@ -72,21 +72,38 @@
                     <i class="fa-solid fa-share"></i> Forwarded
                 </span>
             <% } %>
-            <% const assignedIds = String(task.assigned_to || '').split(',').map(x => x.trim()); %>
-            <% if (user.role !== 'admin' && (assignedIds.includes(String(user.id)) || Number(task.created_by) === Number(user.id))) { %>
-                <button type="button" class="task-action-pill forward-pill" style="background:#d3e3fd;color:#0b2d68;border-color:#bae0fd;" data-open="forward-task-modal">
+            <%
+              const assignedIds = String(task.assigned_to || '').split(',').map(x => x.trim());
+              const assignedUserIdsList = assignedIds.map(x => Number(x)).filter(Boolean);
+              const isCreator = Number(task.created_by) === Number(user.id);
+              const isAssignedToMe = assignedUserIdsList.includes(Number(user.id)) || (typeof taskAssignees !== 'undefined' && taskAssignees.some(a => Number(a.user_id) === Number(user.id)));
+              const isAdmin = user.role === 'admin';
+              const projManagerIds = String(task.manager_id || '').split(',').map(x => Number(x.trim()));
+              const isProjManager = projManagerIds.includes(Number(user.id));
+              const isManagerReviewer = (user.role === 'manager' || isProjManager) && !isAssignedToMe;
+              const canVerify = isAdmin || isCreator || isManagerReviewer;
+              const canResolveBlocker = isAssignedToMe || isCreator || isProjManager || isAdmin;
+              const isTaskCompleted = ['completed', '2'].includes(String(task.status || '').toLowerCase().trim()) || Number(task.status_id) === 2;
+              const isTaskClosed = ['cancelled', 'closed', '3'].includes(String(task.status || '').toLowerCase().trim()) || Number(task.status_id) === 3;
+              const isTaskIncomplete = !isTaskCompleted && !isTaskClosed;
+              const canEditOrDelete = !isAdmin && (isCreator || Number(task.manager_id) === Number(user.id) || isAssignedToMe);
+              const canDeleteTask = !isAdmin && isCreator && !isTaskCompleted;
+              const canCloseTask = !isAdmin && (isCreator || isAssignedToMe) && isTaskIncomplete;
+              const hasActiveReminders = typeof taskReminders !== 'undefined' && taskReminders && taskReminders.length > 0;
+            %>
+            <% if (!isAdmin && isTaskIncomplete && (isAssignedToMe || isCreator)) { %>
+                <button type="button" id="forward-task-pill" class="task-action-pill forward-pill" style="background:#d3e3fd;color:#0b2d68;border-color:#bae0fd;" data-open="forward-task-modal">
                     <i class="fa-solid fa-share"></i> Re-assign / Forward Task
                 </button>
             <% } %>
-
-            <%
-              const isTaskCompleted = ['completed', '2'].includes(String(task.status || '').toLowerCase().trim()) || Number(task.status_id) === 2;
-              const canEditOrDelete = user.role !== 'admin' && (Number(task.created_by) === Number(user.id) || Number(task.manager_id) === Number(user.id) || assignedIds.includes(String(user.id)));
-              const canDeleteTask = user.role !== 'admin' && Number(task.created_by) === Number(user.id) && !isTaskCompleted;
-            %>
             <% if (canEditOrDelete) { %>
                 <button type="button" class="task-action-pill edit-pill" data-open="edit-task-modal">
                     <i class="fa-solid fa-pen"></i> Edit Task
+                </button>
+            <% } %>
+            <% if (canCloseTask) { %>
+                <button type="button" id="close-task-pill" class="task-action-pill close-task-pill" data-open="close-task-modal" title="Close this task (no further action needed)">
+                    <i class="fa-solid fa-circle-xmark"></i> Close Task
                 </button>
             <% } %>
             <% if (canDeleteTask) { %>
@@ -98,27 +115,11 @@
             <% } %>
 
             <%# ─── Reminder Action Pill ─── %>
-            <% 
-                const isTaskIncomplete = !['completed', 'cancelled', '2', '3'].includes(String(task.status || '').toLowerCase().trim());
-                const hasActiveReminders = typeof taskReminders !== 'undefined' && taskReminders && taskReminders.length > 0;
-            %>
-            <% if (isTaskIncomplete && user.role !== 'admin') { %>
+            <% if (isTaskIncomplete && !isAdmin) { %>
                 <button type="button" class="task-action-pill reminder-pill <%= hasActiveReminders ? 'has-reminder' : '' %>" data-open="task-reminder-modal" title="<%= hasActiveReminders ? 'Active Follow-up Reminder' : 'Set a follow-up reminder' %>">
                     <i class="fa-solid fa-bell"></i> <%= hasActiveReminders ? `Reminder (${taskReminders.length})` : 'Set Reminder' %>
                 </button>
             <% } %>
-
-            <% 
-                const isCreator = Number(task.created_by) === Number(user.id);
-                const assignedUserIdsList = String(task.assigned_to || '').split(',').map(x => Number(x.trim())).filter(Boolean);
-                const isAssignedToMe = assignedUserIdsList.includes(Number(user.id));
-                const isAdmin = user.role === 'admin';
-                const projManagerIds = String(task.manager_id || '').split(',').map(x => Number(x.trim()));
-                const isProjManager = projManagerIds.includes(Number(user.id));
-                const isManagerReviewer = (user.role === 'manager' || isProjManager) && !isAssignedToMe;
-                const canVerify = isAdmin || isCreator || isManagerReviewer;
-                const canResolveBlocker = isAssignedToMe || isCreator || isProjManager || isAdmin;
-            %>
 
             <% if (isTaskIncomplete) { %>
                 <% if (task.is_blocked) { %>
@@ -180,12 +181,12 @@
                 const isAssignedTopCheck = String(task.assigned_to || '').split(',').includes(String(user.id)) || (typeof taskAssignees !== 'undefined' && taskAssignees.some(a => Number(a.user_id) === Number(user.id)));
                 const myAssigneeTop = (typeof taskAssignees !== 'undefined' && taskAssignees.find(a => Number(a.user_id) === Number(user.id))) || null;
                 const myTopStatus = myAssigneeTop ? myAssigneeTop.status : task.status;
-                const isCompletedOrCancelled = ['completed', 'cancelled', '2', '3'].includes(String(myTopStatus).toLowerCase().trim()) || ['completed', 'cancelled', '2', '3'].includes(String(task.status).toLowerCase().trim());
+                const isCompletedOrCancelled = ['completed', 'cancelled', 'closed', '2', '3'].includes(String(myTopStatus).toLowerCase().trim()) || ['completed', 'cancelled', 'closed', '2', '3'].includes(String(task.status).toLowerCase().trim());
             %>
-            <div id="task-timer-widget" data-is-completed="<%= isCompletedOrCancelled ? '1' : '0' %>" data-is-assigned="<%= isAssignedTopCheck ? '1' : '0' %>" style="display:inline-flex; align-items:center; gap:8px; background:<%= isCompletedOrCancelled ? '#f0fdf4' : 'linear-gradient(135deg,#f0f4ff,#f8fafc)' %>; border:1.5px solid <%= isCompletedOrCancelled ? '#bbf7d0' : '#c7d7fe' %>; border-radius:10px; padding:5px 12px; margin-left:6px;">
+            <div id="task-timer-widget" data-is-completed="<%= isCompletedOrCancelled ? '1' : '0' %>" data-is-assigned="<%= isAssignedTopCheck ? '1' : '0' %>" style="display:inline-flex; align-items:center; gap:8px; background:<%= isTaskClosed ? '#f1f5f9' : (isCompletedOrCancelled ? '#f0fdf4' : 'linear-gradient(135deg,#f0f4ff,#f8fafc)') %>; border:1.5px solid <%= isTaskClosed ? '#cbd5e1' : (isCompletedOrCancelled ? '#bbf7d0' : '#c7d7fe') %>; border-radius:10px; padding:5px 12px; margin-left:6px;">
                 <span id="timer-dot" style="width:8px; height:8px; border-radius:50%; background:<%= isCompletedOrCancelled ? '#16a34a' : '#94a3b8' %>; flex-shrink:0; display:<%= isCompletedOrCancelled ? 'none' : 'inline-block' %>;"></span>
-                <span id="timer-icon-completed" style="display:<%= isCompletedOrCancelled ? 'inline-flex' : 'none' %>; align-items:center; color:#16a34a; font-size:14px;"><i class="fa-solid fa-circle-check"></i></span>
-                <span id="timer-label-prefix" style="font-size:12px; font-weight:700; color:<%= isCompletedOrCancelled ? '#15803d' : '#64748b' %>; display:<%= (isCompletedOrCancelled || !isAssignedTopCheck) ? 'inline-block' : 'none' %>;"><%= isCompletedOrCancelled ? 'Completed in:' : 'Total Logged:' %></span>
+                <span id="timer-icon-completed" style="display:<%= isCompletedOrCancelled ? 'inline-flex' : 'none' %>; align-items:center; color:<%= isTaskClosed ? '#475569' : '#16a34a' %>; font-size:14px;"><i class="fa-solid <%= isTaskClosed ? 'fa-lock' : 'fa-circle-check' %>"></i></span>
+                <span id="timer-label-prefix" style="font-size:12px; font-weight:700; color:<%= isTaskClosed ? '#475569' : (isCompletedOrCancelled ? '#15803d' : '#64748b') %>; display:<%= (isCompletedOrCancelled || !isAssignedTopCheck) ? 'inline-block' : 'none' %>;"><%= isTaskClosed ? 'Closed — Logged:' : (isCompletedOrCancelled ? 'Completed in:' : 'Total Logged:') %></span>
                 <span id="timer-display" style="font-size:14px; font-weight:800; color:<%= isCompletedOrCancelled ? '#166534' : '#1e293b' %>; font-variant-numeric:tabular-nums; letter-spacing:-0.5px; min-width:64px;">00:00:00</span>
                 <% if (isAssignedTopCheck) { %>
                 <button type="button" id="btn-timer-start" title="Start Timer" style="display:<%= isCompletedOrCancelled ? 'none' : 'flex' %>; align-items:center; gap:4px; padding:4px 10px; border-radius:7px; border:none; cursor:pointer; font-size:12px; font-weight:700; background:#16a34a; color:#fff;">
@@ -202,6 +203,27 @@
 
         </div>
     </div>
+
+    <% if (isTaskClosed) { %>
+        <%
+          const closeComments = (typeof comments !== 'undefined' && Array.isArray(comments))
+            ? comments.filter(cm => String(cm.message || '').includes('Task Closed'))
+            : [];
+          const latestClose = closeComments.length ? closeComments[closeComments.length - 1] : null;
+          const cleanCloseMsg = latestClose ? String(latestClose.message || '').replace(/🔒\s*\*\*Task Closed\*\*\s*/i, '').trim() : '';
+        %>
+        <div class="task-closed-banner">
+            <div class="task-closed-banner-icon">
+                <i class="fa-solid fa-lock"></i>
+            </div>
+            <div>
+                <div class="task-closed-banner-title">Task Closed — No further action required</div>
+                <% if (cleanCloseMsg) { %>
+                    <div class="task-closed-banner-sub"><%= cleanCloseMsg %></div>
+                <% } %>
+            </div>
+        </div>
+    <% } %>
 
     <% if (task.is_blocked && isTaskIncomplete) { %>
         <div class="blocker-detail-banner" style="margin:12px 0 16px; padding:14px 16px; border-radius:12px; background:linear-gradient(135deg,#fef2f2,#fff7ed); border:1.5px solid #fca5a5; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
@@ -296,7 +318,8 @@
                     <div class="task-assignee-chip <%= idx >= maxVisibleChips ? 'assignee-chip-extra assignee-collapsed' : '' %>" style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #cbd5e1; padding:6px 12px; border-radius:99px; font-size:12px; font-weight:600;">
                         <i class="fa-solid <%= a.role === 'manager' ? 'fa-user-tie' : 'fa-user' %>" style="color:#6366f1;"></i>
                         <span><%= a.name %></span>
-                        <span class="status-chip assignee-chip-user-<%= a.user_id %> <%= a.status.toLowerCase().replaceAll(' ','-') %>" data-user-id="<%= a.user_id %>" style="font-size:10px; padding:2px 8px;"><%= a.status %></span>
+                        <% const aDisplayStatus = ['cancelled', 'closed', '3'].includes(String(a.status || '').trim().toLowerCase()) ? 'Closed' : a.status; %>
+                        <span class="status-chip assignee-chip-user-<%= a.user_id %> <%= String(aDisplayStatus).toLowerCase().replaceAll(' ','-') %>" data-user-id="<%= a.user_id %>" style="font-size:10px; padding:2px 8px;"><%= aDisplayStatus %></span>
                     </div>
                 <% }) %>
             </div>
@@ -337,17 +360,23 @@
     <% const isCurrentUserAssigned = String(task.assigned_to || '').split(',').includes(String(user.id)) || (typeof taskAssignees !== 'undefined' && taskAssignees.some(a => Number(a.user_id) === Number(user.id))); %>
     <% if (isCurrentUserAssigned) { %>
         <% const myAssigneeRecord = (typeof taskAssignees !== 'undefined' && taskAssignees.find(a => Number(a.user_id) === Number(user.id))) || null; %>
-        <% const currentMyStatus = myAssigneeRecord ? myAssigneeRecord.status : task.status; %>
-        <% const isMyStatusCompleted = String(currentMyStatus || '').trim().toLowerCase() === 'completed'; %>
+        <% const rawMyStatus = myAssigneeRecord ? myAssigneeRecord.status : task.status; %>
+        <% const currentMyStatus = ['cancelled', 'closed', '3'].includes(String(rawMyStatus || '').trim().toLowerCase()) ? 'Closed' : rawMyStatus; %>
+        <% const isMyStatusDoneOrClosed = ['completed', 'closed', 'cancelled'].includes(String(currentMyStatus || '').trim().toLowerCase()); %>
         <form action="/tasks/<%= task.id %>/status" method="post" class="status-update-form" data-saved-status="<%= currentMyStatus %>" style="margin-top:14px; display:flex; align-items:flex-end; gap:10px;">
             <label style="flex:1; margin:0;">Change My Status
                 <select name="status" id="task-status-select" style="margin-top:4px;">
-                    <% ['Pending','In Progress','Completed','Cancelled'].forEach(x=>{ %>
-                        <option <%= currentMyStatus===x?'selected':'' %>><%= x %></option>
+                    <% [
+                        { val: 'Pending', label: 'Pending' },
+                        { val: 'In Progress', label: 'In Progress' },
+                        { val: 'Completed', label: 'Completed' },
+                        { val: 'Cancelled', label: 'Closed' }
+                    ].forEach(opt => { %>
+                        <option value="<%= opt.val %>" <%= (currentMyStatus === opt.label || currentMyStatus === opt.val) ? 'selected' : '' %>><%= opt.label %></option>
                     <% }) %>
                 </select>
             </label>
-            <button type="submit" id="task-status-submit-btn" class="btn primary" <%= isMyStatusCompleted ? 'disabled' : '' %>><i class="fa-solid fa-check"></i> Update My Status</button>
+            <button type="submit" id="task-status-submit-btn" class="btn primary" <%= isMyStatusDoneOrClosed ? 'disabled' : '' %>><i class="fa-solid fa-check"></i> Update My Status</button>
         </form>
     <% } else { %>
         <p class="muted compact-note" style="margin-top:10px; color:#475569;">
@@ -750,7 +779,55 @@
     </div>
 </div>
 
+<!-- Close Task Modal -->
+<div class="modal" id="close-task-modal">
+    <div class="modal-card" style="max-width:460px;">
+        <button class="modal-close" data-close>&times;</button>
+        <h2 style="display:flex; align-items:center; gap:8px;">
+            <i class="fa-solid fa-circle-xmark" style="color:#475569;"></i> Close Task
+        </h2>
+        <p style="font-size:12.5px; color:#64748b; margin-top:2px; margin-bottom:14px;">
+            Close this task when it is no longer needed. Chat history and attachments will remain saved, and everyone on this task will be notified.
+        </p>
+        <form method="post" action="/tasks/<%= task.id %>/close" class="form-grid" id="close-task-form">
+            <div class="full">
+                <label style="font-weight:700; font-size:12px; margin-bottom:6px; display:block;">Quick Reason (Optional):</label>
+                <div style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:10px;">
+                    <% [
+                        "No longer required",
+                        "Requirement changed",
+                        "Handled separately",
+                        "Duplicate task"
+                    ].forEach(preset => { %>
+                        <button type="button" class="blocker-preset-chip" onclick="selectClosePreset(this.getAttribute('data-val'))" data-val="<%= preset %>" style="border:1px solid #cbd5e1; background:#f8fafc; color:#334155; padding:5px 10px; border-radius:99px; font-size:11px; font-weight:600; cursor:pointer;">
+                            <%= preset %>
+                        </button>
+                    <% }) %>
+                </div>
+            </div>
+            <div class="full">
+                <label style="font-weight:700; font-size:12px;">Closing Note (Optional)
+                    <textarea id="close-reason-input" name="close_reason" rows="3" maxlength="450" placeholder="e.g. Requirement cancelled by client..." style="margin-top:4px;"></textarea>
+                </label>
+            </div>
+            <div class="full actions" style="display:flex; justify-content:flex-end; gap:8px; margin-top:6px;">
+                <button type="button" class="btn" data-close>Back</button>
+                <button type="submit" class="btn primary" style="background:#475569; border-color:#475569;">
+                    <i class="fa-solid fa-lock"></i> Confirm Close Task
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
+function selectClosePreset(val) {
+    const inp = document.getElementById('close-reason-input');
+    if (inp) {
+        inp.value = val;
+        inp.focus();
+    }
+}
 function selectBlockerPreset(val) {
     const inp = document.getElementById('blocker-reason-input');
     if (inp) {
@@ -827,7 +904,7 @@ window.addEventListener('DOMContentLoaded', () => {
             if (!statusBtn || !statusSelect) return;
             const saved = String(statusForm.dataset.savedStatus || '').trim().toLowerCase();
             const chosen = String(statusSelect.value || '').trim().toLowerCase();
-            if (saved === 'completed') {
+            if (saved === 'completed' || saved === 'closed' || saved === 'cancelled') {
                 statusBtn.disabled = (chosen !== 'pending' && chosen !== 'in progress');
             } else {
                 statusBtn.disabled = false;
@@ -881,6 +958,14 @@ window.addEventListener('DOMContentLoaded', () => {
                     if (delForm && data.overallStatus) {
                         const isNowCompleted = String(data.overallStatus).trim().toLowerCase() === 'completed';
                         delForm.style.display = isNowCompleted ? 'none' : 'inline-flex';
+                    }
+                    const closePill = document.getElementById('close-task-pill');
+                    const fwdPill = document.getElementById('forward-task-pill');
+                    if (data.overallStatus) {
+                        const ovLower = String(data.overallStatus).trim().toLowerCase();
+                        const isDoneOrClosed = ['completed', 'closed', 'cancelled'].includes(ovLower);
+                        if (closePill) closePill.style.display = isDoneOrClosed ? 'none' : 'inline-flex';
+                        if (fwdPill) fwdPill.style.display = isDoneOrClosed ? 'none' : 'inline-flex';
                     }
 
                     if (window.showToast) {

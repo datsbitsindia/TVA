@@ -868,8 +868,9 @@ html.dark-theme .blocked-filter-pill {
                         <span class="tc-priority-pill <%= (t.priority || 'medium').toLowerCase() %>">
                             <%= (t.priority || 'Medium').toUpperCase() %>
                         </span>
-                        <span class="status-chip task-status-pill <%= t.is_overdue ? 'overdue' : String(t.status || 'Pending').toLowerCase().replaceAll(' ', '-') %>">
-                            <%= t.is_overdue ? 'Overdue' : t.status %>
+                        <% const deskLabel = ['cancelled', 'closed', '3'].includes(String(t.status || '').toLowerCase().trim()) ? 'Closed' : t.status; %>
+                        <span class="status-chip task-status-pill <%= t.is_overdue ? 'overdue' : String(deskLabel || 'Pending').toLowerCase().replaceAll(' ', '-') %>">
+                            <%= t.is_overdue ? 'Overdue' : deskLabel %>
                         </span>
                     </div>
                 </div>
@@ -913,15 +914,16 @@ html.dark-theme .blocked-filter-pill {
                                 </span>
                             <% } %>
 
+                            <% const mobLabel = ['cancelled', 'closed', '3'].includes(mStatusLower) ? 'Closed' : t.status; %>
                             <span
                                 class="status-chip task-status-pill <%= 
                                     t.is_overdue
                                         ? 'overdue'
-                                        : t.status.toLowerCase().replaceAll(' ', '-')
+                                        : String(mobLabel || 'Pending').toLowerCase().replaceAll(' ', '-')
                                 %>"
                                 style="flex:0 0 auto; font-size:9px; padding:2px 6px; margin:0!important;"
                             >
-                                <%= t.is_overdue ? 'Overdue' : t.status %>
+                                <%= t.is_overdue ? 'Overdue' : mobLabel %>
                             </span>
 
                             <% if (t.status === 'Completed' || t.status === '2') { %>
@@ -1036,7 +1038,8 @@ function createTaskCardNode(t) {
     };
 
     const statusLowerJs = String(t.status || '').toLowerCase().trim();
-    const isCompleteJs = ['completed', 'cancelled', '2', '3'].includes(statusLowerJs);
+    const displayStatusJs = ['cancelled', 'closed', '3'].includes(statusLowerJs) ? 'Closed' : t.status;
+    const isCompleteJs = ['completed', 'cancelled', 'closed', '2', '3'].includes(statusLowerJs);
     const isNotStartedJs = ['pending', 'planned', '0', '4'].includes(statusLowerJs);
     const deskRadarBadge = (t.is_blocked && !isCompleteJs)
         ? `<span class="status-chip blocked-chip" title="${escapeHtml(t.blocker_reason || 'Task is Blocked')}"><i class="fa-solid fa-ban"></i> Blocked</span>`
@@ -1113,8 +1116,8 @@ function createTaskCardNode(t) {
                 <span class="tc-priority-pill ${(t.priority || 'medium').toLowerCase()}">
                     ${String(t.priority || 'Medium').toUpperCase()}
                 </span>
-                <span class="status-chip task-status-pill ${t.is_overdue ? 'overdue' : String(t.status || 'Pending').toLowerCase().replaceAll(' ', '-')}">
-                    ${t.is_overdue ? 'Overdue' : escapeHtml(t.status)}
+                <span class="status-chip task-status-pill ${t.is_overdue ? 'overdue' : String(displayStatusJs || 'Pending').toLowerCase().replaceAll(' ', '-')}">
+                    ${t.is_overdue ? 'Overdue' : escapeHtml(displayStatusJs)}
                 </span>
             </div>
         </div>
@@ -1147,7 +1150,7 @@ function createTaskCardNode(t) {
                     ${mobRadarBadge}
 
                     <span
-                        class="status-chip task-status-pill ${t.is_overdue ? 'overdue' : String(t.status || 'Pending').toLowerCase().replaceAll(' ', '-')}"
+                        class="status-chip task-status-pill ${t.is_overdue ? 'overdue' : String(displayStatusJs || 'Pending').toLowerCase().replaceAll(' ', '-')}"
                         style="flex:0 0 auto; font-size:9px; padding:2px 6px; margin:0!important;"
                     >
                         ${t.is_overdue ? 'Overdue' : escapeHtml(t.status)}

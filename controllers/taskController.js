@@ -13,6 +13,12 @@ const departmentAccessService = require('../services/departmentAccessService');
 const cloudinaryService = require('../services/cloudinaryService');
 const config = require('../config');
 
+function formatTaskStatusLabel(raw) {
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (s === '3' || s === 'cancelled' || s === 'closed') return 'Closed';
+    return raw;
+}
+
 const baseQuery = `
     SELECT t.*,
         COALESCE(
@@ -169,6 +175,8 @@ const getTasksWithPaginationAndCounts = async (req) => {
             filters.push(`LOWER(${taskStatusSql}) IN ('completed', '2')`);
         } else if (statusVal === 'overdue') {
             filters.push(`(t.due_date < CURDATE() AND LOWER(${taskStatusSql}) NOT IN ('completed', 'cancelled', '2', '3'))`);
+        } else if (statusVal === 'closed' || statusVal === 'cancelled') {
+            filters.push(`LOWER(${taskStatusSql}) IN ('cancelled', 'closed', '3')`);
         } else if (statusVal !== 'all' && statusVal !== '') {
             filters.push(`LOWER(${taskStatusSql}) = ?`);
             queryParams.push(statusVal);
@@ -259,7 +267,12 @@ const getTasksWithPaginationAndCounts = async (req) => {
         END DESC LIMIT ${limit} OFFSET ${offset}`;
 
     const sql = baseQuery + " WHERE " + filters.join(' AND ') + orderSql;
-    const tasks = await db.prepare(sql).all(...queryParams);
+    const rawTasks = await db.prepare(sql).all(...queryParams);
+    const tasks = rawTasks.map(t => ({
+        ...t,
+        status: formatTaskStatusLabel(t.status),
+        user_status: formatTaskStatusLabel(t.user_status)
+    }));
 
     const hasMore = (page * limit) < totalFiltered;
 
@@ -346,6 +359,8 @@ exports.detail = async (req, res) => {
     if (!task || !(await canView(req.session.user, task))) {
         return res.redirect('/tasks?error=deleted');
     }
+    task.status = formatTaskStatusLabel(task.status);
+    task.user_status = formatTaskStatusLabel(task.user_status);
     const rawComments = await db.prepare('SELECT c.*,u.name FROM comments c JOIN users u ON u.id=c.user_id WHERE task_id=? ORDER BY c.created_at').all(task.id);
     const rawAttachments = await db.prepare('SELECT id, task_id, comment_id, original_name, file_type, mime_type, file_size, is_hd, created_at FROM attachments WHERE task_id=? ORDER BY id ASC').all(task.id);
     const attachmentsByComment = new Map();
@@ -376,7 +391,7 @@ exports.detail = async (req, res) => {
         ORDER BY f.created_at ASC
     `).all(task.id);
 
-    const taskAssignees = await db.prepare(`
+    const rawTaskAssignees = await db.prepare(`
         SELECT ta.*,
             u.name, u.role, u.designation,
             COALESCE(
@@ -387,7 +402,7 @@ exports.detail = async (req, res) => {
                     WHEN 'Pending' THEN 'Pending'
                     WHEN 'In Progress' THEN 'In Progress'
                     WHEN 'Completed' THEN 'Completed'
-                    WHEN 'Cancelled' THEN 'Cancelled'
+                    WHEN 'Cancelled' THEN 'Closed'
                     ELSE CAST(ta.status AS CHAR) COLLATE utf8mb4_unicode_ci
                 END
             ) AS status
@@ -395,6 +410,7 @@ exports.detail = async (req, res) => {
         JOIN users u ON u.id=ta.user_id
         WHERE ta.task_id=?
     `).all(task.id);
+    const taskAssignees = rawTaskAssignees.map(a => ({ ...a, status: formatTaskStatusLabel(a.status) }));
 
     const taskReminders = await db.prepare(`
         SELECT r.*, u.name as notify_user_name, creator.name as creator_name
@@ -818,14 +834,14 @@ exports.status = async (req, res) => {
         if (!task || !(await canView(req.session.user, task))) return res.status(403).render('error', {
             message: 'Only assigned users or admin can update this task status'
         });
-        if (!['Pending', 'In Progress', 'Completed', 'Cancelled'].includes(req.body.status)) return res.status(400).render('error', {
+        if (!['Pending', 'In Progress', 'Completed', 'Cancelled', 'Closed'].includes(req.body.status)) return res.status(400).render('error', {
             message: 'Invalid status'
         });
 
-        const newStatusStr = req.body.status;
+        const newStatusStr = req.body.status === 'Closed' ? 'Cancelled' : req.body.status;
         const myStatusRow = await db.prepare('SELECT id, name FROM statuses WHERE normalized_name=?').get(String(newStatusStr).toLowerCase());
-        const myStatusId = (myStatusRow && myStatusRow.id !== undefined) ? Number(myStatusRow.id) : 0;
-        const myStatusName = myStatusRow ? myStatusRow.name : newStatusStr;
+        const myStatusId = (myStatusRow && myStatusRow.id !== undefined) ? Number(myStatusRow.id) : (newStatusStr.toLowerCase() === 'cancelled' ? 3 : 0);
+        const myStatusName = formatTaskStatusLabel(myStatusRow ? myStatusRow.name : newStatusStr);
 
         // Update specific assignee status in junction table
         await db.prepare('INSERT INTO task_assignees(task_id, user_id, status, status_id, completed_at) VALUES(?,?,?,?,CASE WHEN ?=2 THEN NOW() ELSE NULL END) ON DUPLICATE KEY UPDATE status=?, status_id=?, completed_at=CASE WHEN ?=2 THEN NOW() ELSE NULL END')
@@ -870,8 +886,8 @@ exports.status = async (req, res) => {
         if (req.xhr || req.headers['x-requested-with'] === 'XMLHttpRequest' || (req.headers.accept && req.headers.accept.includes('application/json'))) {
             return res.json({
                 success: true,
-                overallStatus: overallStatusName,
-                myStatus: myStatusName
+                overallStatus: formatTaskStatusLabel(overallStatusName),
+                myStatus: formatTaskStatusLabel(myStatusName)
             });
         }
 
@@ -1514,6 +1530,76 @@ exports.toggleBlock = async (req, res) => {
             return res.status(500).json({ success: false, error: err.message });
         }
         res.status(500).render('error', { message: 'Failed to update blocker status: ' + err.message });
+    }
+};
+
+exports.closeTask = async (req, res) => {
+    try {
+        const u = req.session.user;
+        const orgId = u.organization_id || 1;
+        const task = await db.prepare('SELECT * FROM tasks WHERE id=? AND organization_id=?').get(req.params.id, orgId);
+        if (!task) {
+            return res.status(404).render('error', { message: 'Task not found' });
+        }
+        if (u.role === 'admin') {
+            return res.status(403).render('error', { message: 'Admin can only view tasks. Task closing is disabled in Updates.' });
+        }
+
+        const assigneeRows = await db.prepare('SELECT user_id FROM task_assignees WHERE task_id=?').all(task.id);
+        const assigneeIds = [...new Set([
+            ...String(task.assigned_to || '').split(',').map(x => Number(x.trim())).filter(Boolean),
+            ...assigneeRows.map(r => Number(r.user_id)).filter(Boolean)
+        ])];
+        const isCreator = Number(task.created_by) === Number(u.id);
+        const isAssignee = assigneeIds.includes(Number(u.id));
+        if (!isCreator && !isAssignee) {
+            return res.status(403).render('error', { message: 'Only the task assigner or assigned team members can close this task.' });
+        }
+
+        const isAlreadyDoneOrClosed = ['completed', 'cancelled', 'closed', '2', '3'].includes(String(task.status || '').toLowerCase().trim()) || [2, 3].includes(Number(task.status_id));
+        if (isAlreadyDoneOrClosed) {
+            return res.redirect(`/tasks/${task.id}`);
+        }
+
+        const reason = String(req.body.close_reason || '').trim().slice(0, 450);
+
+        await db.prepare(
+            "UPDATE tasks SET status='Cancelled', status_id=3, completed_at=NULL, is_blocked=0, blocker_reason=NULL, blocked_by=NULL, blocked_at=NULL, updated_by=? WHERE id=?"
+        ).run(u.id, task.id);
+
+        for (const uid of assigneeIds) {
+            await db.prepare(
+                'INSERT INTO task_assignees(task_id, user_id, status, status_id, completed_at) VALUES(?,?,3,3,NULL) ON DUPLICATE KEY UPDATE status=3, status_id=3, completed_at=NULL'
+            ).run(task.id, uid);
+        }
+
+        try { await db.prepare('UPDATE task_reminders SET is_active=0 WHERE task_id=?').run(task.id); } catch (e) {}
+
+        const commentText = reason
+            ? `🔒 **Task Closed** by ${u.name}: ${reason}`
+            : `🔒 **Task Closed** by ${u.name} — No further action required.`;
+        await db.prepare('INSERT INTO comments(task_id,user_id,message) VALUES(?,?,?)').run(task.id, u.id, commentText);
+        try { await activity.log(u.id, 'Task Closed', reason ? `${task.title} — ${reason}` : task.title); } catch (e) {}
+
+        const notifyTargets = [...new Set([Number(task.created_by), ...assigneeIds])]
+            .filter(uid => uid && uid !== Number(u.id));
+        if (notifyTargets.length > 0) {
+            const notifMsg = reason
+                ? `🔒 Task Closed: ${u.name} closed '${task.title}' — "${reason}"`
+                : `🔒 Task Closed: ${u.name} closed '${task.title}'`;
+            await notifications.notify(notifyTargets.join(','), notifMsg, `/tasks/${task.id}`, u.id);
+        }
+
+        if (req.xhr || req.headers['x-requested-with'] === 'XMLHttpRequest' || (req.headers.accept && req.headers.accept.includes('application/json'))) {
+            return res.json({ success: true, overallStatus: 'Closed', myStatus: 'Closed' });
+        }
+        return res.redirect(`/tasks/${task.id}?success=closed`);
+    } catch (err) {
+        console.error('closeTask error:', err);
+        if (req.xhr || req.headers['x-requested-with'] === 'XMLHttpRequest' || (req.headers.accept && req.headers.accept.includes('application/json'))) {
+            return res.status(500).json({ success: false, error: err.message });
+        }
+        return res.status(500).render('error', { message: 'Failed to close task: ' + err.message });
     }
 };
 

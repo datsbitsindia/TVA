@@ -49,14 +49,15 @@ document.addEventListener('DOMContentLoaded', function() {
         'pending': 'Pending',
         'in progress': 'In Progress',
         'completed': 'Completed',
-        'cancelled': 'Cancelled'
+        'cancelled': 'Closed',
+        'closed': 'Closed'
     };
 
     const statusCounts = {
         'Completed': 0,
         'In Progress': 0,
         'Pending': 0,
-        'Cancelled': 0
+        'Closed': 0
     };
 
     rawData.forEach(item => {
@@ -66,7 +67,7 @@ document.addEventListener('DOMContentLoaded', function() {
         }
     });
 
-    const labels = ['Completed', 'In Progress', 'Pending', 'Cancelled'];
+    const labels = ['Completed', 'In Progress', 'Pending', 'Closed'];
     const data = labels.map(l => statusCounts[l]);
     const colors = ['#10b981', '#3b82f6', '#f59e0b', '#ef4444'];
 

@@ -1,5 +1,11 @@
 const { db } = require('../database/init');
 
+function formatTaskStatusLabel(raw) {
+    const s = String(raw ?? '').trim().toLowerCase();
+    if (s === '3' || s === 'cancelled' || s === 'closed') return 'Closed';
+    return raw;
+}
+
 exports.checkUpdates = async (req, res) => {
     try {
         const u = req.session.user;
@@ -38,7 +44,7 @@ exports.checkUpdates = async (req, res) => {
             return {
                 id: t.id,
                 title: t.title,
-                status: t.status,
+                status: formatTaskStatusLabel(t.status),
                 priority: t.priority,
                 project_name: t.project_name || 'No project',
                 project_id: t.project_id || null,
@@ -109,8 +115,8 @@ exports.checkUpdates = async (req, res) => {
 
                 activeTaskData = {
                     id: taskObj.id,
-                    status: taskObj.status,
-                    assignees
+                    status: formatTaskStatusLabel(taskObj.status),
+                    assignees: assignees.map(a => ({ ...a, status: formatTaskStatusLabel(a.status) }))
                 };
 
                 newComments = await db.prepare(`

@@ -1291,8 +1291,9 @@ document.addEventListener('submit', async function(e) {
             // 2. Task Detail Status Live Update
             if (data.activeTaskData) {
                 const overallChip = document.querySelector('.task-info-grid .status-chip');
-                if (overallChip && data.activeTaskData.status) {
-                    const newStatusStr = data.activeTaskData.status;
+                const rawNewStatus = String(data.activeTaskData.status || '').trim();
+                const newStatusStr = ['cancelled', 'closed', '3'].includes(rawNewStatus.toLowerCase()) ? 'Closed' : rawNewStatus;
+                if (overallChip && newStatusStr) {
                     if (overallChip.textContent.trim() !== newStatusStr) {
                         overallChip.textContent = newStatusStr;
                         overallChip.className = 'status-chip ' + newStatusStr.toLowerCase().replaceAll(' ', '-');
@@ -1304,10 +1305,11 @@ document.addEventListener('submit', async function(e) {
                         // Only update OTHER users' status chips, skip current user's own chip
                         if (Number(a.user_id) === Number(window.currentUserId || 0)) return;
                         const assigneeChip = document.querySelector(`.assignee-chip-user-${a.user_id}`);
-                        if (assigneeChip && a.status) {
-                            if (assigneeChip.textContent.trim() !== a.status) {
-                                assigneeChip.textContent = a.status;
-                                assigneeChip.className = `status-chip assignee-chip-user-${a.user_id} ` + a.status.toLowerCase().replaceAll(' ', '-');
+                        const aStatusDisplay = ['cancelled', 'closed', '3'].includes(String(a.status || '').trim().toLowerCase()) ? 'Closed' : a.status;
+                        if (assigneeChip && aStatusDisplay) {
+                            if (assigneeChip.textContent.trim() !== aStatusDisplay) {
+                                assigneeChip.textContent = aStatusDisplay;
+                                assigneeChip.className = `status-chip assignee-chip-user-${a.user_id} ` + aStatusDisplay.toLowerCase().replaceAll(' ', '-');
                             }
                         }
                     });
@@ -1457,6 +1459,7 @@ document.addEventListener('submit', async function(e) {
                         const projName = t.project_name || 'No project';
                         const isEmptyProj = !t.project_name || String(t.project_name).toLowerCase().trim() === 'no project';
                         const taskNum = t.task_number || t.id;
+                        const liveStatusDisplay = ['cancelled', 'closed', '3'].includes(String(t.status || '').trim().toLowerCase()) ? 'Closed' : t.status;
 
                         article.innerHTML = `
                             <!-- DESKTOP / IPAD VIEW (min-width: 769px) -->
@@ -1519,8 +1522,8 @@ document.addEventListener('submit', async function(e) {
                                     <span class="tc-priority-pill ${(t.priority || 'medium').toLowerCase()}">
                                         ${String(t.priority || 'Medium').toUpperCase()}
                                     </span>
-                                    <span class="status-chip task-status-pill ${t.is_overdue ? 'overdue' : String(t.status || 'Pending').toLowerCase().replaceAll(' ', '-')}">
-                                        ${t.is_overdue ? 'Overdue' : t.status}
+                                    <span class="status-chip task-status-pill ${t.is_overdue ? 'overdue' : String(liveStatusDisplay || 'Pending').toLowerCase().replaceAll(' ', '-')}">
+                                        ${t.is_overdue ? 'Overdue' : liveStatusDisplay}
                                     </span>
                                 </div>
                             </div>
@@ -1552,10 +1555,10 @@ document.addEventListener('submit', async function(e) {
                                         ` : ''}
 
                                         <span
-                                            class="status-chip task-status-pill ${t.is_overdue ? 'overdue' : String(t.status || 'Pending').toLowerCase().replaceAll(' ', '-')}"
+                                            class="status-chip task-status-pill ${t.is_overdue ? 'overdue' : String(liveStatusDisplay || 'Pending').toLowerCase().replaceAll(' ', '-')}"
                                             style="flex:0 0 auto; font-size:9px; padding:2px 6px; margin:0!important;"
                                         >
-                                            ${t.is_overdue ? 'Overdue' : t.status}
+                                            ${t.is_overdue ? 'Overdue' : liveStatusDisplay}
                                         </span>
 
                                         ${(t.status === 'Completed' || t.status === '2') ? (
