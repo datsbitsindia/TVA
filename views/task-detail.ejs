@@ -179,15 +179,19 @@
             <%# ─── Compact Timer (top-right) ─── %>
             <% 
                 const isAssignedTopCheck = String(task.assigned_to || '').split(',').includes(String(user.id)) || (typeof taskAssignees !== 'undefined' && taskAssignees.some(a => Number(a.user_id) === Number(user.id)));
+                const isMultiAssigneeTask = assignedUserIdsList.length > 1 || (typeof taskAssignees !== 'undefined' && taskAssignees.length > 1);
                 const myAssigneeTop = (typeof taskAssignees !== 'undefined' && taskAssignees.find(a => Number(a.user_id) === Number(user.id))) || null;
                 const myTopStatus = myAssigneeTop ? myAssigneeTop.status : task.status;
-                const isCompletedOrCancelled = ['completed', 'cancelled', 'closed', '2', '3'].includes(String(myTopStatus).toLowerCase().trim()) || ['completed', 'cancelled', 'closed', '2', '3'].includes(String(task.status).toLowerCase().trim());
+                const isMyPartFinished = ['completed', 'cancelled', 'closed', '2', '3'].includes(String(myTopStatus).toLowerCase().trim());
+                const isCompletedOrCancelled = isMyPartFinished || isTaskCompleted || isTaskClosed;
+                const isOverallFinished = isTaskCompleted || isTaskClosed;
+                const timerPrefixLabel = isTaskClosed ? 'Closed — Logged:' : (isTaskCompleted ? 'Completed in:' : (isMultiAssigneeTask ? 'Team Time:' : 'Total Logged:'));
             %>
-            <div id="task-timer-widget" data-is-completed="<%= isCompletedOrCancelled ? '1' : '0' %>" data-is-assigned="<%= isAssignedTopCheck ? '1' : '0' %>" style="display:inline-flex; align-items:center; gap:8px; background:<%= isTaskClosed ? '#f1f5f9' : (isCompletedOrCancelled ? '#f0fdf4' : 'linear-gradient(135deg,#f0f4ff,#f8fafc)') %>; border:1.5px solid <%= isTaskClosed ? '#cbd5e1' : (isCompletedOrCancelled ? '#bbf7d0' : '#c7d7fe') %>; border-radius:10px; padding:5px 12px; margin-left:6px;">
-                <span id="timer-dot" style="width:8px; height:8px; border-radius:50%; background:<%= isCompletedOrCancelled ? '#16a34a' : '#94a3b8' %>; flex-shrink:0; display:<%= isCompletedOrCancelled ? 'none' : 'inline-block' %>;"></span>
-                <span id="timer-icon-completed" style="display:<%= isCompletedOrCancelled ? 'inline-flex' : 'none' %>; align-items:center; color:<%= isTaskClosed ? '#475569' : '#16a34a' %>; font-size:14px;"><i class="fa-solid <%= isTaskClosed ? 'fa-lock' : 'fa-circle-check' %>"></i></span>
-                <span id="timer-label-prefix" style="font-size:12px; font-weight:700; color:<%= isTaskClosed ? '#475569' : (isCompletedOrCancelled ? '#15803d' : '#64748b') %>; display:<%= (isCompletedOrCancelled || !isAssignedTopCheck) ? 'inline-block' : 'none' %>;"><%= isTaskClosed ? 'Closed — Logged:' : (isCompletedOrCancelled ? 'Completed in:' : 'Total Logged:') %></span>
-                <span id="timer-display" style="font-size:14px; font-weight:800; color:<%= isCompletedOrCancelled ? '#166534' : '#1e293b' %>; font-variant-numeric:tabular-nums; letter-spacing:-0.5px; min-width:64px;">00:00:00</span>
+            <div id="task-timer-widget" data-is-completed="<%= isCompletedOrCancelled ? '1' : '0' %>" data-is-overall-completed="<%= isTaskCompleted ? '1' : '0' %>" data-is-closed="<%= isTaskClosed ? '1' : '0' %>" data-is-assigned="<%= isAssignedTopCheck ? '1' : '0' %>" data-is-multi="<%= isMultiAssigneeTask ? '1' : '0' %>" style="display:inline-flex; align-items:center; gap:8px; background:<%= isTaskClosed ? '#f1f5f9' : (isTaskCompleted ? '#f0fdf4' : 'linear-gradient(135deg,#f0f4ff,#f8fafc)') %>; border:1.5px solid <%= isTaskClosed ? '#cbd5e1' : (isTaskCompleted ? '#bbf7d0' : '#c7d7fe') %>; border-radius:10px; padding:5px 12px; margin-left:6px;">
+                <span id="timer-dot" style="width:8px; height:8px; border-radius:50%; background:<%= isOverallFinished ? '#16a34a' : '#94a3b8' %>; flex-shrink:0; display:<%= isOverallFinished ? 'none' : 'inline-block' %>;"></span>
+                <span id="timer-icon-completed" style="display:<%= isOverallFinished ? 'inline-flex' : 'none' %>; align-items:center; color:<%= isTaskClosed ? '#475569' : '#16a34a' %>; font-size:14px;"><i class="fa-solid <%= isTaskClosed ? 'fa-lock' : 'fa-circle-check' %>"></i></span>
+                <span id="timer-label-prefix" style="font-size:12px; font-weight:700; color:<%= isTaskClosed ? '#475569' : (isTaskCompleted ? '#15803d' : '#64748b') %>; display:<%= (isOverallFinished || isMultiAssigneeTask || !isAssignedTopCheck) ? 'inline-block' : 'none' %>;"><%= timerPrefixLabel %></span>
+                <span id="timer-display" style="font-size:14px; font-weight:800; color:<%= isTaskClosed ? '#334155' : (isTaskCompleted ? '#166534' : '#1e293b') %>; font-variant-numeric:tabular-nums; letter-spacing:-0.5px; min-width:64px;">00:00:00</span>
                 <% if (isAssignedTopCheck) { %>
                 <button type="button" id="btn-timer-start" title="Start Timer" style="display:<%= isCompletedOrCancelled ? 'none' : 'flex' %>; align-items:center; gap:4px; padding:4px 10px; border-radius:7px; border:none; cursor:pointer; font-size:12px; font-weight:700; background:#16a34a; color:#fff;">
                     <i class="fa-solid fa-play"></i> Start
@@ -308,20 +312,45 @@
     <% if (typeof taskAssignees !== 'undefined' && taskAssignees.length > 0) { %>
         <div class="task-team-assignees-box" style="margin-top:14px; padding:12px 14px; background:#f8fafc; border-radius:12px; border:1px solid #e2e8f0;">
             <div class="task-team-assignees-header">
-                <small style="font-weight:700; color:#475569; margin:0;">Assigned Team Members (<%= taskAssignees.length %>) & Individual Status</small>
+                <small style="font-weight:700; color:#475569; margin:0;">
+                    Assigned Team Members (<%= taskAssignees.length %>) & Individual Status
+                    <span style="font-weight:500; color:#64748b; font-size:11px; margin-left:4px;">· Tap member for time</span>
+                </small>
                 <% if (taskAssignees.length > maxVisibleChips) { %>
                     <button type="button" class="tva-see-more-btn" data-expand-chips="task-team-chips-list" data-more-label="Show more (+<%= taskAssignees.length - maxVisibleChips %>)" data-less-label="Show less">Show more (+<%= taskAssignees.length - maxVisibleChips %>)</button>
                 <% } %>
             </div>
             <div id="task-team-chips-list" style="display:flex; flex-wrap:wrap; gap:8px;">
                 <% taskAssignees.forEach((a, idx) => { %>
-                    <div class="task-assignee-chip <%= idx >= maxVisibleChips ? 'assignee-chip-extra assignee-collapsed' : '' %>" style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #cbd5e1; padding:6px 12px; border-radius:99px; font-size:12px; font-weight:600;">
+                    <% const aDisplayStatus = ['cancelled', 'closed', '3'].includes(String(a.status || '').trim().toLowerCase()) ? 'Closed' : a.status; %>
+                    <div class="task-assignee-chip is-clickable-assignee <%= idx >= maxVisibleChips ? 'assignee-chip-extra assignee-collapsed' : '' %>"
+                         role="button" tabindex="0"
+                         data-user-id="<%= a.user_id %>"
+                         data-user-name="<%= a.name %>"
+                         data-user-role="<%= a.role || 'employee' %>"
+                         data-user-status="<%= aDisplayStatus %>"
+                         data-completed-at="<%= a.completed_at ? formatDateTime(a.completed_at) : '' %>"
+                         title="Click to see time logged by <%= a.name %>"
+                         style="display:inline-flex; align-items:center; gap:6px; background:#ffffff; border:1px solid #cbd5e1; padding:6px 12px; border-radius:99px; font-size:12px; font-weight:600;">
                         <i class="fa-solid <%= a.role === 'manager' ? 'fa-user-tie' : 'fa-user' %>" style="color:#6366f1;"></i>
                         <span><%= a.name %></span>
-                        <% const aDisplayStatus = ['cancelled', 'closed', '3'].includes(String(a.status || '').trim().toLowerCase()) ? 'Closed' : a.status; %>
                         <span class="status-chip assignee-chip-user-<%= a.user_id %> <%= String(aDisplayStatus).toLowerCase().replaceAll(' ','-') %>" data-user-id="<%= a.user_id %>" style="font-size:10px; padding:2px 8px;"><%= aDisplayStatus %></span>
                     </div>
                 <% }) %>
+            </div>
+            <div id="assignee-time-detail-card" class="assignee-time-detail-card" style="display:none;">
+                <div class="assignee-time-detail-left">
+                    <div class="assignee-time-detail-name">
+                        <i class="fa-solid fa-stopwatch" style="color:#3b68b7;"></i>
+                        <b id="atd-name"></b>
+                        <span id="atd-status-chip" class="status-chip" style="font-size:10px; padding:2px 8px;"></span>
+                    </div>
+                    <div id="atd-meta" class="assignee-time-detail-meta"></div>
+                </div>
+                <div class="assignee-time-detail-right">
+                    <span id="atd-duration" class="assignee-time-detail-duration">00:00:00</span>
+                    <button type="button" id="atd-close-btn" class="assignee-time-detail-close" title="Close">&times;</button>
+                </div>
             </div>
         </div>
     <% } %>
@@ -949,6 +978,8 @@ window.addEventListener('DOMContentLoaded', () => {
                     if (myAssigneeChip && data.myStatus) {
                         myAssigneeChip.textContent = data.myStatus;
                         myAssigneeChip.className = `status-chip assignee-chip-user-${myUserId} ` + data.myStatus.toLowerCase().replaceAll(' ', '-');
+                        const parentChip = myAssigneeChip.closest('.task-assignee-chip');
+                        if (parentChip) parentChip.setAttribute('data-user-status', data.myStatus);
                     }
 
                     if (data.myStatus) {
@@ -975,19 +1006,21 @@ window.addEventListener('DOMContentLoaded', () => {
 
                     // --- Auto-sync timer with status change ---
                     const sl = selectedStatus.toLowerCase();
-                    if (sl === 'completed' || sl === 'cancelled') {
+                    const ovLowerTimer = String(data.overallStatus || '').toLowerCase().trim();
+                    const isAllDoneNow = (ovLowerTimer === 'completed' || ovLowerTimer === 'closed' || ovLowerTimer === 'cancelled');
+                    if (sl === 'completed' || sl === 'cancelled' || sl === 'closed') {
                         if (window.timerCtrl) {
                             if (window.timerCtrl.isRunning()) await window.timerCtrl.stop();
-                            window.timerCtrl.setCompletedMode(true);
+                            window.timerCtrl.setCompletedMode(true, isAllDoneNow);
                         }
                     } else if (sl === 'in progress') {
                         if (window.timerCtrl) {
-                            window.timerCtrl.setCompletedMode(false);
+                            window.timerCtrl.setCompletedMode(false, false);
                             if (!window.timerCtrl.isRunning()) window.timerCtrl.start();
                         }
                     } else {
                         if (window.timerCtrl) {
-                            window.timerCtrl.setCompletedMode(false);
+                            window.timerCtrl.setCompletedMode(false, false);
                         }
                     }
                 } else {
@@ -1729,6 +1762,11 @@ function initTaskMentionSystem(chatForm, textarea) {
 
     const widget = document.getElementById('task-timer-widget');
     let _isCompleted = widget ? widget.dataset.isCompleted === '1' : false;
+    let _isOverallFinished = widget ? (widget.dataset.isOverallCompleted === '1' || widget.dataset.isClosed === '1') : false;
+    const _isMulti = widget ? widget.dataset.isMulti === '1' : false;
+    let _perUserTimes = {};
+    let _perUserRunning = {};
+    let _selectedChipUid = null;
 
     const elDisplay = document.getElementById('timer-display');
     const elDot = document.getElementById('timer-dot');
@@ -1756,8 +1794,9 @@ function initTaskMentionSystem(chatForm, textarea) {
         if (elDisplay) elDisplay.textContent = formatSecs(totalSecs);
     }
 
-    function applyCompletedUI(completed) {
+    function applyCompletedUI(completed, overallFinished) {
         _isCompleted = completed;
+        if (typeof overallFinished === 'boolean') _isOverallFinished = overallFinished;
         if (completed) {
             if (_isRunning) {
                 _isRunning = false;
@@ -1765,28 +1804,33 @@ function initTaskMentionSystem(chatForm, textarea) {
                 if (_interval) { clearInterval(_interval); _interval = null; }
             }
             if (widget) {
-                widget.style.background = '#f0fdf4';
-                widget.style.borderColor = '#bbf7d0';
+                widget.style.background = _isOverallFinished ? '#f0fdf4' : 'linear-gradient(135deg,#f0f4ff,#f8fafc)';
+                widget.style.borderColor = _isOverallFinished ? '#bbf7d0' : '#c7d7fe';
             }
-            if (elDot) elDot.style.display = 'none';
-            if (elIconCompleted) elIconCompleted.style.display = 'inline-flex';
+            if (elDot) elDot.style.display = _isOverallFinished ? 'none' : 'inline-block';
+            if (elIconCompleted) elIconCompleted.style.display = _isOverallFinished ? 'inline-flex' : 'none';
             if (elLabelPrefix) {
-                elLabelPrefix.textContent = 'Completed in:';
-                elLabelPrefix.style.color = '#15803d';
+                elLabelPrefix.textContent = _isOverallFinished ? 'Completed in:' : (_isMulti ? 'Team Time:' : 'Completed in:');
+                elLabelPrefix.style.color = _isOverallFinished ? '#15803d' : '#64748b';
                 elLabelPrefix.style.display = 'inline-block';
             }
-            if (elDisplay) elDisplay.style.color = '#166534';
+            if (elDisplay) elDisplay.style.color = _isOverallFinished ? '#166534' : '#1e293b';
             if (btnStart) btnStart.style.display = 'none';
             if (btnPause) btnPause.style.display = 'none';
             if (btnStop) btnStop.style.display = 'none';
         } else {
+            _isOverallFinished = false;
             if (widget) {
                 widget.style.background = 'linear-gradient(135deg,#f0f4ff,#f8fafc)';
                 widget.style.borderColor = '#c7d7fe';
             }
             if (elDot) elDot.style.display = 'inline-block';
             if (elIconCompleted) elIconCompleted.style.display = 'none';
-            if (elLabelPrefix) elLabelPrefix.style.display = 'none';
+            if (elLabelPrefix) {
+                elLabelPrefix.textContent = _isMulti ? 'Team Time:' : 'Total Logged:';
+                elLabelPrefix.style.color = '#64748b';
+                elLabelPrefix.style.display = (_isMulti || !(widget && widget.dataset.isAssigned === '1')) ? 'inline-block' : 'none';
+            }
             if (elDisplay) elDisplay.style.color = '#1e293b';
             setRunningState(_isRunning);
         }
@@ -1833,6 +1877,63 @@ function initTaskMentionSystem(chatForm, textarea) {
         }
     }
 
+    function renderSelectedMemberTime(chipEl) {
+        const card = document.getElementById('assignee-time-detail-card');
+        if (!card || !chipEl) return;
+        const uid = chipEl.getAttribute('data-user-id');
+        const name = chipEl.getAttribute('data-user-name') || 'Member';
+        const role = chipEl.getAttribute('data-user-role') || 'employee';
+        const status = chipEl.getAttribute('data-user-status') || 'Pending';
+        const completedAt = chipEl.getAttribute('data-completed-at') || '';
+
+        if (_selectedChipUid === uid && card.style.display !== 'none') {
+            card.style.display = 'none';
+            chipEl.classList.remove('active-member-chip');
+            _selectedChipUid = null;
+            return;
+        }
+
+        document.querySelectorAll('.task-assignee-chip.active-member-chip').forEach(c => c.classList.remove('active-member-chip'));
+        chipEl.classList.add('active-member-chip');
+        _selectedChipUid = uid;
+
+        const secs = Number(_perUserTimes[uid] || 0);
+        const isUserRunning = Boolean(_perUserRunning[uid]);
+        document.getElementById('atd-name').textContent = `${name} (${role})`;
+        const statusEl = document.getElementById('atd-status-chip');
+        statusEl.textContent = status;
+        statusEl.className = 'status-chip ' + String(status).toLowerCase().replaceAll(' ', '-');
+        document.getElementById('atd-duration').textContent = formatSecs(secs);
+
+        const metaParts = [];
+        if (isUserRunning) metaParts.push('Timer running now');
+        if (completedAt) metaParts.push(`Completed on ${completedAt}`);
+        if (!secs && !isUserRunning) {
+            metaParts.push(status.toLowerCase() === 'completed' ? 'Completed without starting timer' : 'No time logged yet');
+        }
+        document.getElementById('atd-meta').textContent = metaParts.join(' · ');
+        card.style.display = 'flex';
+    }
+
+    document.querySelectorAll('.task-assignee-chip.is-clickable-assignee').forEach(chip => {
+        chip.addEventListener('click', () => renderSelectedMemberTime(chip));
+        chip.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+                e.preventDefault();
+                renderSelectedMemberTime(chip);
+            }
+        });
+    });
+    const atdClose = document.getElementById('atd-close-btn');
+    if (atdClose) {
+        atdClose.addEventListener('click', () => {
+            const card = document.getElementById('assignee-time-detail-card');
+            if (card) card.style.display = 'none';
+            document.querySelectorAll('.task-assignee-chip.active-member-chip').forEach(c => c.classList.remove('active-member-chip'));
+            _selectedChipUid = null;
+        });
+    }
+
     async function loadSummary() {
         try {
             const res = await fetch(`${API_BASE}/timer/summary`, {
@@ -1841,11 +1942,15 @@ function initTaskMentionSystem(chatForm, textarea) {
             const data = await res.json();
             if (!data.success) return;
 
+            _perUserTimes = data.perUserTimes || {};
+            _perUserRunning = data.perUserRunning || {};
+
             const isAssigned = widget && widget.dataset.isAssigned === '1';
-            _baseSeconds = isAssigned ? (data.myNetSeconds || 0) : (data.totalNetSeconds || 0);
+            // Multi-assignee tasks always display combined sum of all members' time
+            _baseSeconds = (_isMulti || !isAssigned) ? (data.totalNetSeconds || 0) : (data.myNetSeconds || 0);
 
             if (_isCompleted) {
-                applyCompletedUI(true);
+                applyCompletedUI(true, _isOverallFinished);
             } else {
                 if (data.isRunning && isAssigned) {
                     _sessionStartMs = Date.now();
@@ -1853,6 +1958,13 @@ function initTaskMentionSystem(chatForm, textarea) {
                 setRunningState(data.isRunning && isAssigned);
             }
             updateDisplay();
+
+            if (_selectedChipUid) {
+                const activeChip = document.querySelector(`.task-assignee-chip[data-user-id="${_selectedChipUid}"]`);
+                if (activeChip) {
+                    document.getElementById('atd-duration').textContent = formatSecs(Number(_perUserTimes[_selectedChipUid] || 0));
+                }
+            }
 
             if (elTotal) {
                 const totalS = data.totalNetSeconds || 0;
@@ -1911,9 +2023,9 @@ function initTaskMentionSystem(chatForm, textarea) {
         start: () => btnStart && btnStart.click(),
         stop:  () => btnStop  && btnStop.click(),
         pause: () => btnPause && btnPause.click(),
-        setCompletedMode: (isComp) => {
-            applyCompletedUI(isComp);
-            updateDisplay();
+        setCompletedMode: (isComp, isOverallComp) => {
+            applyCompletedUI(isComp, isOverallComp);
+            loadSummary();
         }
     };
 

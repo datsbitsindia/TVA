@@ -2863,6 +2863,99 @@ html.dark-theme .task-closed-banner-sub {
     color: #cbd5e1;
 }
 
+/* Clickable Assignee Chips & Per-Member Time Card */
+.task-assignee-chip.is-clickable-assignee {
+    cursor: pointer;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.12s ease;
+}
+.task-assignee-chip.is-clickable-assignee:hover {
+    border-color: #3b68b7 !important;
+    box-shadow: 0 2px 8px rgba(59, 104, 183, 0.14);
+}
+.task-assignee-chip.active-member-chip {
+    border-color: #3b68b7 !important;
+    background: #eff6ff !important;
+    box-shadow: 0 0 0 2px rgba(59, 104, 183, 0.18);
+}
+.assignee-time-detail-card {
+    margin-top: 10px;
+    padding: 10px 14px;
+    border-radius: 11px;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.assignee-time-detail-left {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+}
+.assignee-time-detail-name {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    font-size: 13px;
+    color: #0f172a;
+}
+.assignee-time-detail-meta {
+    font-size: 11.5px;
+    color: #64748b;
+}
+.assignee-time-detail-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.assignee-time-detail-duration {
+    font-size: 15px;
+    font-weight: 800;
+    color: #1e3a8a;
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    padding: 4px 10px;
+    border-radius: 8px;
+    font-variant-numeric: tabular-nums;
+}
+.assignee-time-detail-close {
+    border: none;
+    background: #f1f5f9;
+    color: #64748b;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    cursor: pointer;
+    font-size: 14px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+.assignee-time-detail-close:hover {
+    background: #e2e8f0;
+    color: #0f172a;
+}
+html.dark-theme .assignee-time-detail-card {
+    background: rgba(15, 23, 42, 0.72);
+    border-color: rgba(148, 163, 184, 0.25);
+}
+html.dark-theme .assignee-time-detail-name {
+    color: #f1f5f9;
+}
+html.dark-theme .assignee-time-detail-meta {
+    color: #94a3b8;
+}
+html.dark-theme .assignee-time-detail-duration {
+    background: rgba(59, 130, 246, 0.2);
+    border-color: rgba(147, 197, 253, 0.35);
+    color: #93c5fd;
+}
+
 
 
 

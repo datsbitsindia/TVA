@@ -27,18 +27,32 @@ const baseQuery = `
             t.priority, 'Medium'
         ) AS priority,
         COALESCE(
-            (SELECT name FROM statuses WHERE id = ta_sub.status_id LIMIT 1),
-            (SELECT name FROM statuses WHERE id = ta_sub.status LIMIT 1),
-            (SELECT name FROM statuses WHERE normalized_name = LOWER(CAST(ta_sub.status AS CHAR)) COLLATE utf8mb4_unicode_ci LIMIT 1),
+            CASE
+                WHEN t.created_by = ta_sub.user_id
+                     AND (t.assigned_to LIKE '%,%' OR (SELECT COUNT(*) FROM task_assignees ta_cnt WHERE ta_cnt.task_id = t.id) > 1)
+                THEN NULL
+                ELSE COALESCE(
+                    (SELECT name FROM statuses WHERE id = ta_sub.status_id LIMIT 1),
+                    (SELECT name FROM statuses WHERE id = ta_sub.status LIMIT 1),
+                    (SELECT name FROM statuses WHERE normalized_name = LOWER(CAST(ta_sub.status AS CHAR)) COLLATE utf8mb4_unicode_ci LIMIT 1)
+                )
+            END,
             (SELECT name FROM statuses WHERE id = t.status_id LIMIT 1),
             (SELECT name FROM statuses WHERE id = t.status LIMIT 1),
             (SELECT name FROM statuses WHERE normalized_name = LOWER(CAST(t.status AS CHAR)) COLLATE utf8mb4_unicode_ci LIMIT 1),
             CAST(t.status AS CHAR) COLLATE utf8mb4_unicode_ci, 'Pending'
         ) AS status,
         COALESCE(
-            (SELECT name FROM statuses WHERE id = ta_sub.status_id LIMIT 1),
-            (SELECT name FROM statuses WHERE id = ta_sub.status LIMIT 1),
-            (SELECT name FROM statuses WHERE normalized_name = LOWER(CAST(ta_sub.status AS CHAR)) COLLATE utf8mb4_unicode_ci LIMIT 1),
+            CASE
+                WHEN t.created_by = ta_sub.user_id
+                     AND (t.assigned_to LIKE '%,%' OR (SELECT COUNT(*) FROM task_assignees ta_cnt WHERE ta_cnt.task_id = t.id) > 1)
+                THEN NULL
+                ELSE COALESCE(
+                    (SELECT name FROM statuses WHERE id = ta_sub.status_id LIMIT 1),
+                    (SELECT name FROM statuses WHERE id = ta_sub.status LIMIT 1),
+                    (SELECT name FROM statuses WHERE normalized_name = LOWER(CAST(ta_sub.status AS CHAR)) COLLATE utf8mb4_unicode_ci LIMIT 1)
+                )
+            END,
             (SELECT name FROM statuses WHERE id = t.status_id LIMIT 1),
             (SELECT name FROM statuses WHERE id = t.status LIMIT 1),
             CAST(t.status AS CHAR) COLLATE utf8mb4_unicode_ci, 'Pending'
@@ -118,9 +132,16 @@ const getTasksWithPaginationAndCounts = async (req) => {
     }
 
     const taskStatusSql = `COALESCE(
-        (SELECT name FROM statuses WHERE id = ta_sub.status_id LIMIT 1),
-        (SELECT name FROM statuses WHERE id = ta_sub.status LIMIT 1),
-        (SELECT name FROM statuses WHERE normalized_name = LOWER(CAST(ta_sub.status AS CHAR)) COLLATE utf8mb4_unicode_ci LIMIT 1),
+        CASE
+            WHEN t.created_by = ta_sub.user_id
+                 AND (t.assigned_to LIKE '%,%' OR (SELECT COUNT(*) FROM task_assignees ta_cnt WHERE ta_cnt.task_id = t.id) > 1)
+            THEN NULL
+            ELSE COALESCE(
+                (SELECT name FROM statuses WHERE id = ta_sub.status_id LIMIT 1),
+                (SELECT name FROM statuses WHERE id = ta_sub.status LIMIT 1),
+                (SELECT name FROM statuses WHERE normalized_name = LOWER(CAST(ta_sub.status AS CHAR)) COLLATE utf8mb4_unicode_ci LIMIT 1)
+            )
+        END,
         (SELECT name FROM statuses WHERE id = t.status_id LIMIT 1),
         (SELECT name FROM statuses WHERE id = t.status LIMIT 1),
         (SELECT name FROM statuses WHERE normalized_name = LOWER(CAST(t.status AS CHAR)) COLLATE utf8mb4_unicode_ci LIMIT 1),
@@ -364,7 +385,8 @@ exports.list = async (req, res, next) => {
 
 exports.detail = async (req, res) => {
     const orgId = req.session.user.organization_id || 1;
-    const task = await db.prepare(baseQuery + ' WHERE t.id=? AND t.organization_id=?').get(req.session.user.id, req.params.id, orgId);
+    // Pass 0 for ta_sub lookup so task.status reflects true overall task status while taskAssignees holds per-member statuses
+    const task = await db.prepare(baseQuery + ' WHERE t.id=? AND t.organization_id=?').get(0, req.params.id, orgId);
     if (!task || !(await canView(req.session.user, task))) {
         return res.redirect('/tasks?error=deleted');
     }
@@ -868,10 +890,13 @@ exports.status = async (req, res) => {
         let overallStatusId = myStatusId;
 
         if (assignedUserIds.length > 1) {
+            for (const uid of assignedUserIds) {
+                await db.prepare('INSERT IGNORE INTO task_assignees(task_id, user_id, status, status_id) VALUES(?,?,0,0)').run(task.id, uid);
+            }
             const stats = await db.prepare("SELECT COUNT(*) total, SUM(CASE WHEN status=2 OR status_id=2 THEN 1 ELSE 0 END) completed FROM task_assignees WHERE task_id=?").get(task.id);
-            const total = stats ? Number(stats.total) : 0;
+            const total = Math.max(assignedUserIds.length, stats ? Number(stats.total) : 0);
             const completed = stats ? Number(stats.completed) : 0;
-            const isAllCompleted = total > 0 && total === completed;
+            const isAllCompleted = total > 0 && completed >= total;
             overallStatusId = isAllCompleted ? 2 : 1;
         }
 
@@ -1382,12 +1407,23 @@ exports.timerSummary = async (req, res) => {
             userMap[uid].netSeconds = ns;
         }
         const totalNetSeconds = Object.values(userMap).reduce((a, b) => a + b.netSeconds, 0);
+        const perUserTimes = {};
+        const perUserRunning = {};
+        let anyRunning = false;
+        for (const [uid, info] of Object.entries(userMap)) {
+            perUserTimes[uid] = info.netSeconds;
+            perUserRunning[uid] = info.isRunning;
+            if (info.isRunning) anyRunning = true;
+        }
 
         return res.json({
             success: true,
             myNetSeconds: netSeconds,
             isRunning,
             totalNetSeconds,
+            perUserTimes,
+            perUserRunning,
+            anyRunning,
             lastLog: logs.length > 0 ? logs[logs.length - 1] : null,
             logs
         });
