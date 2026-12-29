@@ -26,6 +26,20 @@ function getDeadlineEndOfDayMs(ymd) {
 }
 
 /**
+ * Parses a MySQL DATETIME string or Date object into epoch ms assuming IST (+05:30) when naive.
+ */
+function toIstEpochMs(val) {
+    if (!val) return 0;
+    if (val instanceof Date) return Number.isNaN(val.getTime()) ? 0 : val.getTime();
+    const s = String(val).trim();
+    if (!s) return 0;
+    const iso = s.includes('T') ? s : s.replace(' ', 'T');
+    const withTz = /([zZ]|[+-]\d{2}:?\d{2})$/.test(iso) ? iso : `${iso}+05:30`;
+    const ms = new Date(withTz).getTime();
+    return Number.isNaN(ms) ? 0 : ms;
+}
+
+/**
  * Smart Escalation & Blocker Radar:
  * 1. 24h Stagnant Nudge: Task is due within 24h, still Pending/Planned (not started), not blocked -> nudge assignee(s).
  * 2. 4h Risk of Delay Escalation: Task has <= 4h remaining before deadline & no recent update in >= 4h -> alert Manager/Creator/Admin.
@@ -114,8 +128,15 @@ async function checkSmartEscalations(options = {}) {
                 ...assigneeRows.map(r => Number(r.user_id)).filter(Boolean)
             ])];
 
-            // 1. 24-Hour Stagnant Task Nudge (still Pending/Planned with <= 24h left)
-            if (hoursLeft <= 24 && isNotStarted && !task.nudge_24h_sent) {
+            // Track hours since task creation or latest activity (comments / updates)
+            const updatedTime = toIstEpochMs(task.updated_at);
+            const createdTime = toIstEpochMs(task.created_at);
+            const commentTime = toIstEpochMs(task.last_comment_at);
+            const latestActivityMs = Math.max(updatedTime, createdTime, commentTime);
+            const hoursSinceActivity = latestActivityMs > 0 ? (nowMs - latestActivityMs) / (60 * 60 * 1000) : 999;
+
+            // 1. 24-Hour Stagnant Task Nudge (only after >= 2h since assign/update so new tasks don't double-notify)
+            if (hoursLeft <= 24 && isNotStarted && !task.nudge_24h_sent && (ignoreIdleWindow || hoursSinceActivity >= 2)) {
                 if (assigneeIds.length > 0) {
                     const msg = `👋 Nudge: "${taskLabel}" is due within 24 hours and is still Pending. Are you stuck? Need help?`;
                     await notifications.notifyOnce(assigneeIds.join(','), msg, link, task.created_by);
@@ -126,13 +147,7 @@ async function checkSmartEscalations(options = {}) {
 
             // 2. 4-Hour Risk of Delay Escalation (<= 4h left & no update in last 4h)
             if (hoursLeft <= 4 && !task.escalation_4h_sent) {
-                const updatedTime = task.updated_at ? new Date(task.updated_at).getTime() : 0;
-                const createdTime = task.created_at ? new Date(task.created_at).getTime() : 0;
-                const commentTime = task.last_comment_at ? new Date(task.last_comment_at).getTime() : 0;
-                const latestActivityMs = Math.max(updatedTime, createdTime, commentTime);
-                const hoursSinceUpdate = latestActivityMs > 0 ? (nowMs - latestActivityMs) / (60 * 60 * 1000) : 999;
-
-                if (ignoreIdleWindow || hoursSinceUpdate >= 4) {
+                if (ignoreIdleWindow || hoursSinceActivity >= 4) {
                     const orgAdmins = orgAdminsMap[task.organization_id || 1] || [];
                     const projManagers = String(task.manager_id || '').split(',').map(x => Number(x.trim())).filter(Boolean);
                     const supervisors = [...new Set([

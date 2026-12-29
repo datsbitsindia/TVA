@@ -324,11 +324,20 @@ exports.list = async (req, res, next) => {
         const projects = await fetchOrgSelectableProjects(orgId);
         
         let dailyRoutines = [];
-        if (u.role === 'manager' || u.role === 'admin' || u.role === 'employee') {
+        if (u.role === 'admin') {
             dailyRoutines = await db.prepare(`
-                SELECT r.*, p.name project_name, u.name assigned_name 
+                SELECT r.*, COALESCE(p.name, 'No project') project_name, u.name assigned_name 
                 FROM daily_routines r 
-                JOIN projects p ON p.id=r.project_id 
+                LEFT JOIN projects p ON p.id=r.project_id 
+                JOIN users u ON u.id=r.assigned_to 
+                WHERE r.organization_id=?
+                ORDER BY r.created_at DESC
+            `).all(orgId);
+        } else if (u.role === 'manager' || u.role === 'employee') {
+            dailyRoutines = await db.prepare(`
+                SELECT r.*, COALESCE(p.name, 'No project') project_name, u.name assigned_name 
+                FROM daily_routines r 
+                LEFT JOIN projects p ON p.id=r.project_id 
                 JOIN users u ON u.id=r.assigned_to 
                 WHERE r.created_by=? AND r.organization_id=?
                 ORDER BY r.created_at DESC
@@ -813,17 +822,24 @@ exports.saveRoutine = async (req, res) => {
 };
 
 exports.toggleRoutine = async (req, res) => {
-    const routine = await db.prepare('SELECT * FROM daily_routines WHERE id=? AND created_by=?').get(req.params.id, req.session.user.id);
+    const u = req.session.user;
+    const routine = u.role === 'admin'
+        ? await db.prepare('SELECT * FROM daily_routines WHERE id=? AND organization_id=?').get(req.params.id, u.organization_id || 1)
+        : await db.prepare('SELECT * FROM daily_routines WHERE id=? AND created_by=?').get(req.params.id, u.id);
     if (!routine) return res.status(404).render('error', { message: 'Daily Routine not found' });
     await db.prepare('UPDATE daily_routines SET active=? WHERE id=?').run(routine.active ? 0 : 1, routine.id);
     res.redirect('/tasks');
 };
 
 exports.deleteRoutine = async (req, res) => {
-    const routine = await db.prepare('SELECT * FROM daily_routines WHERE id=? AND created_by=?').get(req.params.id, req.session.user.id);
+    const u = req.session.user;
+    const routine = u.role === 'admin'
+        ? await db.prepare('SELECT * FROM daily_routines WHERE id=? AND organization_id=?').get(req.params.id, u.organization_id || 1)
+        : await db.prepare('SELECT * FROM daily_routines WHERE id=? AND created_by=?').get(req.params.id, u.id);
     if (!routine) return res.status(404).render('error', { message: 'Daily Routine not found' });
+    // Detach existing tasks before deleting routine so ON DELETE CASCADE preserves completed/past task history
+    await db.prepare('UPDATE tasks SET routine_id=NULL WHERE routine_id=?').run(routine.id);
     await db.prepare('DELETE FROM daily_routine_logs WHERE routine_id=?').run(routine.id);
-    await db.prepare('DELETE FROM tasks WHERE routine_id=?').run(routine.id);
     await db.prepare('DELETE FROM daily_routines WHERE id=?').run(routine.id);
     res.redirect('/tasks');
 };

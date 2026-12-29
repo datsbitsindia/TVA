@@ -51,7 +51,7 @@
     const routineTasksToday = tasks.filter(t => t.is_routine && String(t.status).toLowerCase() !== 'completed');
 %>
 
-<% if (user.role === 'manager' && typeof dailyRoutines !== 'undefined' && dailyRoutines.length) { %>
+<% if (typeof dailyRoutines !== 'undefined' && dailyRoutines.length) { %>
     <section class="ui-panel routine-panel">
         <div class="ui-panel-head">
             <h2><i class="fa-solid fa-repeat" style="color: #5b5fc7;"></i> Active Daily Routines (Timeline Schedules)</h2>
@@ -66,7 +66,7 @@
                             <small>#<%= r.id %> <%= r.project_name %> · <%= (r.description || '').replace(/<[^>]*>?/gm, '').trim() || 'Daily routine task' %></small>
 
                         </div>
-                        <span class="status-chip <%= r.active ? 'in-progress' : 'cancelled' %>">
+                        <span class="status-chip <%= r.active ? 'in-progress' : 'closed' %>">
                             <%= r.active ? 'Active' : 'Paused' %>
                         </span>
                     </div>
@@ -92,9 +92,9 @@
                                 <i class="fa-solid <%= r.active ? 'fa-pause' : 'fa-play' %>"></i> <%= r.active ? 'Pause' : 'Activate' %>
                             </button>
                         </form>
-                        <form action="/tasks/routine/<%= r.id %>/delete" method="POST" style="display:inline;" data-confirm="Delete this routine schedule?">
-                            <button class="btn btn-sm danger-btn" title="Delete Routine">
-                                <i class="fa-solid fa-trash"></i> Delete
+                        <form action="/tasks/routine/<%= r.id %>/delete" method="POST" style="display:inline;" data-confirm="Stop and cancel this routine permanently? Future daily tasks will stop, while past tasks remain safe.">
+                            <button class="btn btn-sm danger-btn" title="Stop & Cancel Routine">
+                                <i class="fa-solid fa-stop"></i> Cancel Routine
                             </button>
                         </form>
                     </div>
