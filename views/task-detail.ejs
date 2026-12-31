@@ -1,4 +1,15 @@
 <%- include('partials/head',{title:task.title}) %><%- include('partials/nav',{page:'task-detail'}) %>
+<script>
+(function() {
+    if (window.chrome && window.chrome.webview) {
+        document.documentElement.classList.add('tva-exe-task-locked');
+        document.addEventListener('DOMContentLoaded', function() {
+            var chatBox = document.getElementById('chat-messages-box');
+            if (chatBox) chatBox.scrollTop = chatBox.scrollHeight;
+        });
+    }
+})();
+</script>
 <%
   const tagMembers = [];
   const tagAddedIds = new Set();

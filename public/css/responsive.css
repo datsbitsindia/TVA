@@ -2076,6 +2076,107 @@ html.dark-theme .task-action-pill.reminder-pill.has-reminder {
     border-color: rgba(99, 102, 241, 0.4) !important;
 }
 
+/* ── TVA Desktop (.exe WebView2 Only): Lock Task Detail Page Above Bottom Bar ── */
+html.tva-exe-task-locked,
+html.tva-exe-task-locked body {
+    height: 100vh !important;
+    max-height: 100vh !important;
+    overflow: hidden !important;
+}
+
+html.tva-exe-task-locked .app {
+    height: 100vh !important;
+    max-height: 100vh !important;
+    min-height: 0 !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+}
+
+html.tva-exe-task-locked .main {
+    height: 100% !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    box-sizing: border-box !important;
+}
+
+html.tva-exe-task-locked .topbar {
+    flex: 0 0 auto !important;
+}
+
+html.tva-exe-task-locked .content {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    overflow: hidden !important;
+    padding-top: 8px !important;
+    padding-bottom: 8px !important;
+    box-sizing: border-box !important;
+}
+
+html.tva-exe-task-locked .task-detail-card {
+    flex: 0 1 auto !important;
+    max-height: 44% !important;
+    overflow-y: auto !important;
+    overflow-x: hidden !important;
+    scrollbar-width: thin !important;
+    margin-bottom: 8px !important;
+    box-sizing: border-box !important;
+}
+
+html.tva-exe-task-locked #task-chat-panel.whatsapp-chat-panel {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    display: flex !important;
+    flex-direction: column !important;
+    margin-top: 0 !important;
+    margin-bottom: 0 !important;
+    overflow: visible !important;
+    padding: 12px !important;
+    box-sizing: border-box !important;
+}
+
+html.tva-exe-task-locked #task-chat-panel .chat-header {
+    flex: 0 0 auto !important;
+    margin-bottom: 8px !important;
+    padding-bottom: 8px !important;
+}
+
+html.tva-exe-task-locked #task-chat-panel .chat-messages-container {
+    flex: 1 1 0% !important;
+    min-height: 0 !important;
+    max-height: none !important;
+    overflow-y: auto !important;
+}
+
+html.tva-exe-task-locked #task-chat-panel .chat-attachment-tray {
+    flex: 0 0 auto !important;
+    max-height: 115px !important;
+    overflow-y: auto !important;
+}
+
+html.tva-exe-task-locked #task-chat-panel .chat-input-form {
+    flex: 0 0 auto !important;
+    margin-top: 8px !important;
+}
+
+@media (max-width: 900px) {
+    html.tva-exe-task-locked .app {
+        padding-bottom: calc(74px + env(safe-area-inset-bottom)) !important;
+    }
+
+    html.tva-exe-task-locked .ai-fab {
+        bottom: 146px !important;
+        right: 16px !important;
+        width: 44px !important;
+        height: 44px !important;
+        font-size: 18px !important;
+    }
+}
+
+
 
 
 
