@@ -24,10 +24,10 @@ exports.checkUpdates = async (req, res) => {
                 LEFT JOIN users c ON c.id=t.created_by
             `;
 
-            let filter = 't.id > ? AND (t.created_by=? OR FIND_IN_SET(?, t.assigned_to) > 0 OR t.id IN (SELECT task_id FROM task_assignees WHERE user_id=?) OR t.id IN (SELECT task_id FROM task_forward_logs WHERE from_user_id=? OR to_user_id=?))';
+            let filter = "t.id > ? AND NOT (t.is_routine=1 AND t.routine_status='active' AND t.routine_active_date IS NULL) AND (t.created_by=? OR FIND_IN_SET(?, t.assigned_to) > 0 OR t.id IN (SELECT task_id FROM task_assignees WHERE user_id=?) OR t.id IN (SELECT task_id FROM task_forward_logs WHERE from_user_id=? OR to_user_id=?))";
             let params = [lastTaskId, u.id, u.id, u.id, u.id, u.id];
             if (u.role === 'admin') {
-                filter = 't.id > ?';
+                filter = "t.id > ? AND NOT (t.is_routine=1 AND t.routine_status='active' AND t.routine_active_date IS NULL)";
                 params = [lastTaskId];
             }
 

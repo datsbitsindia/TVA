@@ -71,6 +71,8 @@ window.resetTaskModal = function() {
         routineForm.querySelectorAll('.tva-member-picker').forEach(p => {
             if (window.resetMemberPicker) window.resetMemberPicker(p);
         });
+        const routineChipContainer = document.getElementById('routine-task-assignee-chips');
+        if (routineChipContainer) routineChipContainer.innerHTML = '';
         const mandatoryCheckbox = routineForm.querySelector('input[name="mandatory"]');
         if (mandatoryCheckbox) mandatoryCheckbox.checked = true;
         const dailyTimeInput = routineForm.querySelector('input[name="daily_time"]');
@@ -452,10 +454,17 @@ document.addEventListener('click', (e) => {
 document.addEventListener('submit', (e) => {
     const form = e.target;
     if (!form || !form.querySelectorAll) return;
-    const requiredSingles = form.querySelectorAll('.tva-member-picker[data-picker-mode="single"][data-required="1"]');
-    for (const picker of requiredSingles) {
-        const hiddenVal = picker.querySelector('[data-picker-value]');
-        if (!hiddenVal || !String(hiddenVal.value || '').trim()) {
+    const requiredPickers = form.querySelectorAll('.tva-member-picker[data-required="1"]');
+    for (const picker of requiredPickers) {
+        const mode = picker.dataset.pickerMode || 'multi';
+        let hasSelection = false;
+        if (mode === 'single') {
+            const hiddenVal = picker.querySelector('[data-picker-value]');
+            hasSelection = Boolean(hiddenVal && String(hiddenVal.value || '').trim());
+        } else {
+            hasSelection = picker.querySelectorAll('.assignees-chips-list input[type="hidden"]').length > 0;
+        }
+        if (!hasSelection) {
             e.preventDefault();
             const trig = picker.querySelector('.tva-picker-trigger');
             picker.classList.add('is-open');
@@ -1429,7 +1438,7 @@ document.addEventListener('submit', async function(e) {
                         if (document.querySelector(`.task-card-item-${t.id}`)) return;
 
                         const article = document.createElement('article');
-                        article.className = `entity-card task-card task-card-item-${t.id} ${t.is_overdue ? 'overdue-card' : ''} ${t.is_routine ? 'routine-task-card' : ''}`;
+                        article.className = `entity-card task-card task-card-item-${t.id} ${t.is_overdue ? 'overdue-card' : ''}`;
                         article.dataset.status = String(t.status || 'pending').toLowerCase().replaceAll(' ', '-');
                         article.dataset.overdue = t.is_overdue ? 'true' : 'false';
                         article.dataset.forwarded = t.is_forwarded ? 'true' : 'false';
@@ -1477,7 +1486,11 @@ document.addEventListener('submit', async function(e) {
                                             ${t.title}
                                         </a>
 
-                                        ${t.is_routine ? '<span class="routine-badge"><i class="fa-solid fa-repeat"></i> Routine</span>' : ''}
+                                        ${t.is_routine ? `
+                                            <span class="status-chip routine-chip">
+                                                <i class="fa-solid fa-repeat"></i> Routine
+                                            </span>
+                                        ` : ''}
                                         ${isPureSelf ? `
                                             <span class="status-chip self-task">
                                                 <i class="fa-solid fa-user-check"></i> Self Task
@@ -1536,7 +1549,11 @@ document.addEventListener('submit', async function(e) {
                                             ${t.title}
                                         </a>
 
-                                        ${t.is_routine ? '<span class="routine-badge" style="flex:0 0 auto; margin:0!important;"><i class="fa-solid fa-repeat"></i> Routine</span>' : ''}
+                                        ${t.is_routine ? `
+                                            <span class="status-chip routine-chip" style="padding:2px 6px;font-size:9px;font-weight:700;display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;margin:0!important;">
+                                                <i class="fa-solid fa-repeat"></i> Routine
+                                            </span>
+                                        ` : ''}
 
                                         ${isPureSelf ? `
                                             <span class="status-chip self-task" style="background:#e0e7ff;color:#4338ca;border:1px solid #c7d2fe;padding:2px 6px;font-size:9px;font-weight:700;display:inline-flex;align-items:center;gap:3px;flex:0 0 auto;margin:0!important;">

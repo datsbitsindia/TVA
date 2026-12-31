@@ -4,7 +4,7 @@ const config = require('../config');
 let pool;
 
 const prefix = config.tablePrefix || 'tva_';
-const names = ['organizations', 'organization_task_counters', 'user_organizations', 'users', 'projects', 'project_updates', 'tasks', 'task_assignees', 'task_forward_logs', 'comments', 'attachments', 'notifications', 'fcm_tokens', 'activity_logs', 'sessions', 'daily_routines', 'daily_routine_logs', 'notes', 'departments', 'designations', 'project_assignees', 'priorities', 'statuses', 'audit_events', 'task_time_logs', 'task_reminders'];
+const names = ['organizations', 'organization_task_counters', 'user_organizations', 'users', 'projects', 'project_updates', 'tasks', 'task_assignees', 'task_forward_logs', 'task_routine_details', 'comments', 'attachments', 'notifications', 'fcm_tokens', 'activity_logs', 'sessions', 'notes', 'departments', 'designations', 'project_assignees', 'priorities', 'statuses', 'audit_events', 'task_time_logs', 'task_reminders'];
 
 function sqlName(sql) {
     let value = sql;
@@ -50,6 +50,7 @@ async function init() {
     }
     try { await pool.query("SET time_zone = '+05:30'"); } catch (e) { }
     await migrateOldTables();
+    await cleanupLegacyRoutineInfrastructure();
 
     // --- Core tables ---
     await pool.query(`
@@ -59,10 +60,8 @@ CREATE TABLE IF NOT EXISTS ${prefix}users (id INT AUTO_INCREMENT PRIMARY KEY,rol
 CREATE TABLE IF NOT EXISTS ${prefix}user_organizations (id INT AUTO_INCREMENT PRIMARY KEY, user_id INT NOT NULL, organization_id INT NOT NULL, role VARCHAR(50) DEFAULT 'member', created_at DATETIME DEFAULT CURRENT_TIMESTAMP, UNIQUE KEY uk_user_org (user_id, organization_id), FOREIGN KEY(user_id) REFERENCES ${prefix}users(id) ON DELETE CASCADE, FOREIGN KEY(organization_id) REFERENCES ${prefix}organizations(id) ON DELETE CASCADE) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}projects (id INT AUTO_INCREMENT PRIMARY KEY,name VARCHAR(150) NOT NULL,description TEXT,start_date DATE NULL,end_date DATE NULL,status ENUM('Planned','In Progress','Completed','Cancelled') DEFAULT 'Planned',created_by INT NOT NULL,manager_id INT NOT NULL,organization_id INT NOT NULL DEFAULT 1,ai_tasks_generated BOOLEAN DEFAULT FALSE,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,started_at DATETIME NULL,completed_at DATETIME NULL,FOREIGN KEY(created_by) REFERENCES ${prefix}users(id),FOREIGN KEY(manager_id) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}project_updates (id INT AUTO_INCREMENT PRIMARY KEY,project_id INT NOT NULL,manager_id INT NOT NULL,message TEXT NOT NULL,progress_percent INT DEFAULT 0,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(project_id) REFERENCES ${prefix}projects(id) ON DELETE CASCADE,FOREIGN KEY(manager_id) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS ${prefix}daily_routines (id INT AUTO_INCREMENT PRIMARY KEY,project_id INT NOT NULL,created_by INT NOT NULL,assigned_to INT NOT NULL,title VARCHAR(150) NOT NULL,description TEXT,priority ENUM('Low','Medium','High','Critical') DEFAULT 'High',estimated_hours DECIMAL(8,2) DEFAULT 0,start_date DATE NOT NULL,end_date DATE NOT NULL,daily_time VARCHAR(20) DEFAULT '09:00 AM',repeat_type VARCHAR(50) DEFAULT 'Daily',week_days VARCHAR(100) DEFAULT '',mandatory BOOLEAN DEFAULT TRUE,active BOOLEAN DEFAULT TRUE,organization_id INT NOT NULL DEFAULT 1,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(project_id) REFERENCES ${prefix}projects(id) ON DELETE CASCADE,FOREIGN KEY(created_by) REFERENCES ${prefix}users(id),FOREIGN KEY(assigned_to) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS ${prefix}tasks (id INT AUTO_INCREMENT PRIMARY KEY,organization_id INT NOT NULL DEFAULT 1,task_number INT NOT NULL DEFAULT 0,project_id INT NULL,title VARCHAR(400) NOT NULL,description TEXT,priority ENUM('Low','Medium','High','Critical') NOT NULL,status ENUM('Pending','In Progress','Completed','Cancelled') DEFAULT 'Pending',due_date DATE NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,started_at DATETIME NULL,created_by INT NOT NULL,assigned_to INT NOT NULL,estimated_hours DECIMAL(8,2) DEFAULT 0,completed_at DATETIME NULL,routine_id INT NULL,is_routine BOOLEAN DEFAULT FALSE,is_forwarded BOOLEAN DEFAULT FALSE,FOREIGN KEY(project_id) REFERENCES ${prefix}projects(id) ON DELETE CASCADE,FOREIGN KEY(created_by) REFERENCES ${prefix}users(id),FOREIGN KEY(assigned_to) REFERENCES ${prefix}users(id),FOREIGN KEY(routine_id) REFERENCES ${prefix}daily_routines(id) ON DELETE CASCADE) ENGINE=InnoDB;
+CREATE TABLE IF NOT EXISTS ${prefix}tasks (id INT AUTO_INCREMENT PRIMARY KEY,organization_id INT NOT NULL DEFAULT 1,task_number INT NOT NULL DEFAULT 0,project_id INT NULL,title VARCHAR(400) NOT NULL,description TEXT,priority ENUM('Low','Medium','High','Critical') NOT NULL,status ENUM('Pending','In Progress','Completed','Cancelled') DEFAULT 'Pending',due_date DATE NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,started_at DATETIME NULL,created_by INT NOT NULL,assigned_to INT NOT NULL,estimated_hours DECIMAL(8,2) DEFAULT 0,completed_at DATETIME NULL,routine_id INT NULL,is_routine BOOLEAN DEFAULT FALSE,is_forwarded BOOLEAN DEFAULT FALSE,FOREIGN KEY(project_id) REFERENCES ${prefix}projects(id) ON DELETE CASCADE,FOREIGN KEY(created_by) REFERENCES ${prefix}users(id),FOREIGN KEY(assigned_to) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}task_forward_logs (id INT AUTO_INCREMENT PRIMARY KEY,task_id INT NOT NULL,from_user_id INT NOT NULL,to_user_id INT NOT NULL,reason TEXT NOT NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(task_id) REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,FOREIGN KEY(from_user_id) REFERENCES ${prefix}users(id),FOREIGN KEY(to_user_id) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
-CREATE TABLE IF NOT EXISTS ${prefix}daily_routine_logs (id INT AUTO_INCREMENT PRIMARY KEY,routine_id INT NOT NULL,task_id INT NOT NULL,assigned_to INT NOT NULL,execution_date DATE NOT NULL,status ENUM('Generated','In Progress','Completed','Missed') DEFAULT 'Generated',completed_at DATETIME NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(routine_id) REFERENCES ${prefix}daily_routines(id) ON DELETE CASCADE,FOREIGN KEY(task_id) REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,FOREIGN KEY(assigned_to) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}comments (id INT AUTO_INCREMENT PRIMARY KEY,task_id INT NOT NULL,user_id INT NOT NULL,message TEXT NOT NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(task_id) REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,FOREIGN KEY(user_id) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}attachments (id INT AUTO_INCREMENT PRIMARY KEY,task_id INT NOT NULL,user_id INT NOT NULL,original_name VARCHAR(255) NOT NULL,stored_name VARCHAR(255) NOT NULL,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(task_id) REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,FOREIGN KEY(user_id) REFERENCES ${prefix}users(id)) ENGINE=InnoDB;
 CREATE TABLE IF NOT EXISTS ${prefix}notifications (id INT AUTO_INCREMENT PRIMARY KEY,user_id INT NOT NULL,message VARCHAR(255) NOT NULL,link VARCHAR(255) DEFAULT '',is_read BOOLEAN DEFAULT FALSE,created_at DATETIME DEFAULT CURRENT_TIMESTAMP,FOREIGN KEY(user_id) REFERENCES ${prefix}users(id) ON DELETE CASCADE) ENGINE=InnoDB;
@@ -136,8 +135,6 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
     await addColumn(`${prefix}tasks`, 'priority_id', 'INT DEFAULT 0');
     await addColumn(`${prefix}tasks`, 'status_id', 'INT DEFAULT 0');
     await addColumn(`${prefix}task_assignees`, 'status_id', 'INT DEFAULT 0');
-    await addColumn(`${prefix}daily_routines`, 'priority_id', 'INT DEFAULT 0');
-    await addColumn(`${prefix}daily_routine_logs`, 'status_id', 'INT DEFAULT 0');
 
     // --- Seed priorities & statuses ---
     try {
@@ -156,9 +153,7 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
             [1, 'In Progress', 'in progress', 'common'],
             [2, 'Completed', 'completed', 'common'],
             [3, 'Cancelled', 'cancelled', 'common'],
-            [4, 'Planned', 'planned', 'project'],
-            [5, 'Generated', 'generated', 'routine'],
-            [6, 'Missed', 'missed', 'routine']
+            [4, 'Planned', 'planned', 'project']
         ];
         for (const [sId, sName, sNorm, sCat] of defaultStatuses) {
             await pool.query(`INSERT INTO ${prefix}statuses (id, name, normalized_name, category, active) VALUES (?, ?, ?, ?, 1) ON DUPLICATE KEY UPDATE name=VALUES(name)`, [sId, sName, sNorm, sCat]);
@@ -168,9 +163,7 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
             { table: prefix + 'tasks', priorityCol: 'priority', statusCol: 'status' },
             { table: prefix + 'projects', statusCol: 'status' },
             { table: prefix + 'task_assignees', statusCol: 'status' },
-            { table: prefix + 'project_assignees', statusCol: 'status' },
-            { table: prefix + 'daily_routines', priorityCol: 'priority' },
-            { table: prefix + 'daily_routine_logs', statusCol: 'status' }
+            { table: prefix + 'project_assignees', statusCol: 'status' }
         ];
 
         for (const t of tablesToFix) {
@@ -203,8 +196,6 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
         try { await pool.query(`UPDATE ${prefix}project_assignees SET status_id = status WHERE status REGEXP '^[0-9]+$'`); } catch(e) {}
         try { await pool.query(`UPDATE ${prefix}tasks SET priority_id = CASE WHEN priority REGEXP '^[0-9]+$' THEN priority ELSE priority_id END, status_id = CASE WHEN status REGEXP '^[0-9]+$' THEN status ELSE status_id END`); } catch(e) {}
         try { await pool.query(`UPDATE ${prefix}task_assignees SET status_id = status WHERE status REGEXP '^[0-9]+$'`); } catch(e) {}
-        try { await pool.query(`UPDATE ${prefix}daily_routines SET priority_id = priority WHERE priority REGEXP '^[0-9]+$'`); } catch(e) {}
-        try { await pool.query(`UPDATE ${prefix}daily_routine_logs SET status_id = status WHERE status REGEXP '^[0-9]+$'`); } catch(e) {}
     } catch(e) {
         console.error('Priority/Status master table sync error:', e);
     }
@@ -238,6 +229,13 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
     await addColumn(`${prefix}tasks`, 'project_id', 'INT NULL AFTER id');
     await addColumn(`${prefix}tasks`, 'routine_id', 'INT NULL AFTER completed_at');
     await addColumn(`${prefix}tasks`, 'is_routine', 'BOOLEAN DEFAULT FALSE AFTER routine_id');
+    await addColumn(`${prefix}tasks`, 'routine_start_date', 'DATE NULL AFTER is_routine');
+    await addColumn(`${prefix}tasks`, 'routine_end_date', 'DATE NULL AFTER routine_start_date');
+    await addColumn(`${prefix}tasks`, 'routine_daily_time', 'VARCHAR(20) NULL AFTER routine_end_date');
+    await addColumn(`${prefix}tasks`, 'routine_mandatory', 'TINYINT(1) NOT NULL DEFAULT 1 AFTER routine_daily_time');
+    await addColumn(`${prefix}tasks`, 'routine_status', 'VARCHAR(20) NULL DEFAULT NULL AFTER routine_mandatory');
+    await addColumn(`${prefix}tasks`, 'routine_active_date', 'DATE NULL AFTER routine_status');
+    await addColumn(`${prefix}tasks`, 'routine_last_reset_at', 'DATETIME NULL AFTER routine_active_date');
     await addColumn(`${prefix}tasks`, 'is_forwarded', 'BOOLEAN DEFAULT FALSE AFTER is_routine');
     await addColumn(`${prefix}tasks`, 'is_self_task', 'BOOLEAN DEFAULT FALSE AFTER is_forwarded');
     await addColumn(`${prefix}tasks`, 'started_at', 'DATETIME NULL AFTER created_at');
@@ -245,6 +243,32 @@ CREATE TABLE IF NOT EXISTS ${prefix}project_assignees (id INT AUTO_INCREMENT PRI
     await addColumn(`${prefix}projects`, 'completed_at', 'DATETIME NULL AFTER started_at');
     await fixTasksAssignedToColumn();
     await addStandardAuditColumns();
+
+    // --- Task Routine Details table (backend daily per-assignee compliance history) ---
+    try {
+        await pool.query(`CREATE TABLE IF NOT EXISTS ${prefix}task_routine_details (
+            id BIGINT AUTO_INCREMENT PRIMARY KEY,
+            task_id INT NOT NULL,
+            organization_id INT NOT NULL DEFAULT 1,
+            user_id INT NOT NULL,
+            routine_date DATE NOT NULL,
+            scheduled_at DATETIME NOT NULL,
+            status ENUM('Scheduled','Pending','In Progress','Completed','Missed','Cancelled') NOT NULL DEFAULT 'Scheduled',
+            started_at DATETIME NULL,
+            completed_at DATETIME NULL,
+            time_spent_seconds INT NOT NULL DEFAULT 0,
+            activated_at DATETIME NULL,
+            missed_at DATETIME NULL,
+            created_at DATETIME DEFAULT CURRENT_TIMESTAMP,
+            updated_at DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            UNIQUE KEY uk_task_user_date (task_id, user_id, routine_date),
+            INDEX idx_trd_task_date (task_id, routine_date),
+            INDEX idx_trd_date_status (routine_date, status),
+            INDEX idx_trd_user_date (user_id, routine_date),
+            FOREIGN KEY(task_id) REFERENCES ${prefix}tasks(id) ON DELETE CASCADE,
+            FOREIGN KEY(user_id) REFERENCES ${prefix}users(id) ON DELETE CASCADE
+        ) ENGINE=InnoDB`);
+    } catch (e) { console.error('task_routine_details table migration note:', e.message); }
 
     // --- Task Time Logs table ---
     try {
@@ -340,14 +364,12 @@ async function migrateMultiOrg() {
         // Add organization_id to tables that need it
         await addColumn(`${prefix}users`, 'organization_id', 'INT NULL DEFAULT 1');
         await addColumn(`${prefix}projects`, 'organization_id', 'INT NOT NULL DEFAULT 1');
-        await addColumn(`${prefix}daily_routines`, 'organization_id', 'INT NOT NULL DEFAULT 1');
         await addColumn(`${prefix}tasks`, 'organization_id', 'INT NOT NULL DEFAULT 1');
         await addColumn(`${prefix}tasks`, 'task_number', 'INT NOT NULL DEFAULT 0');
 
         // Backfill organization_id = 1 for all existing data
         await pool.query(`UPDATE ${prefix}users SET organization_id = 1 WHERE organization_id IS NULL OR organization_id = 0`);
         await pool.query(`UPDATE ${prefix}projects SET organization_id = 1 WHERE organization_id IS NULL OR organization_id = 0`);
-        await pool.query(`UPDATE ${prefix}daily_routines SET organization_id = 1 WHERE organization_id IS NULL OR organization_id = 0`);
         await pool.query(`UPDATE ${prefix}tasks SET organization_id = 1 WHERE organization_id IS NULL OR organization_id = 0`);
 
         // Map all existing users into user_organizations (org_id=1)
@@ -457,7 +479,7 @@ async function createTaskAtomic(taskData) {
         );
 
         // Insert task
-        const sql = `INSERT INTO ${prefix}tasks (organization_id, task_number, project_id, title, description, priority, priority_id, status, status_id, due_date, created_by, assigned_to, estimated_hours, is_self_task) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+        const sql = `INSERT INTO ${prefix}tasks (organization_id, task_number, project_id, title, description, priority, priority_id, status, status_id, due_date, created_by, assigned_to, estimated_hours, is_self_task, is_routine, routine_start_date, routine_end_date, routine_daily_time, routine_mandatory, routine_status, routine_active_date, routine_last_reset_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
         const params = [
             orgId,
             nextTaskNumber,
@@ -472,7 +494,15 @@ async function createTaskAtomic(taskData) {
             taskData.created_by,
             String(taskData.assigned_to),
             Number(taskData.estimated_hours) || 0,
-            taskData.is_self_task || 0
+            taskData.is_self_task || 0,
+            taskData.is_routine ? 1 : 0,
+            taskData.routine_start_date || null,
+            taskData.routine_end_date || null,
+            taskData.routine_daily_time || null,
+            taskData.routine_mandatory !== undefined ? (taskData.routine_mandatory ? 1 : 0) : 1,
+            taskData.routine_status || null,
+            taskData.routine_active_date || null,
+            taskData.routine_last_reset_at || null
         ];
 
         const [result] = await connection.query(sql, params);
@@ -505,6 +535,25 @@ async function addColumn(table, column, definition) {
     if (!r.length) await pool.query(`ALTER TABLE \`${table}\` ADD COLUMN \`${column}\` ${definition}`);
 }
 
+async function cleanupLegacyRoutineInfrastructure() {
+    try {
+        // Drop any foreign key on tasks referencing legacy daily_routines BEFORE dropping legacy tables so generated task rows remain untouched
+        const [fkRows] = await pool.query(
+            `SELECT CONSTRAINT_NAME FROM information_schema.KEY_COLUMN_USAGE WHERE TABLE_SCHEMA=? AND TABLE_NAME=? AND REFERENCED_TABLE_NAME=?`,
+            [config.mysql.database, `${prefix}tasks`, `${prefix}daily_routines`]
+        );
+        for (const r of fkRows) {
+            try { await pool.query(`ALTER TABLE ${prefix}tasks DROP FOREIGN KEY \`${r.CONSTRAINT_NAME}\``); } catch (e) {}
+        }
+        try { await pool.query(`UPDATE ${prefix}tasks SET routine_id = NULL WHERE routine_id IS NOT NULL`); } catch (e) {}
+        try { await pool.query(`DROP VIEW IF EXISTS \`${prefix}daily_routine_summary\``); } catch (e) {}
+        try { await pool.query(`DROP TABLE IF EXISTS \`${prefix}daily_routine_logs\``); } catch (e) {}
+        try { await pool.query(`DROP TABLE IF EXISTS \`${prefix}daily_routines\``); } catch (e) {}
+    } catch (e) {
+        console.error('Legacy routine infra cleanup note:', e.message);
+    }
+}
+
 async function addStandardAuditColumns() {
     const definitions = {};
     definitions[`${prefix}users`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
@@ -512,8 +561,6 @@ async function addStandardAuditColumns() {
     definitions[`${prefix}project_updates`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
     definitions[`${prefix}tasks`] = [['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP'], ['is_verified', 'TINYINT(1) DEFAULT 0'], ['verified_by', 'INT NULL'], ['verified_at', 'DATETIME NULL'], ['rejection_count', 'INT NOT NULL DEFAULT 0'], ['is_blocked', 'TINYINT(1) NOT NULL DEFAULT 0'], ['blocker_reason', 'VARCHAR(500) NULL'], ['blocked_by', 'INT NULL'], ['blocked_at', 'DATETIME NULL'], ['nudge_24h_sent', 'TINYINT(1) NOT NULL DEFAULT 0'], ['escalation_4h_sent', 'TINYINT(1) NOT NULL DEFAULT 0']];
     definitions[`${prefix}task_forward_logs`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
-    definitions[`${prefix}daily_routines`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
-    definitions[`${prefix}daily_routine_logs`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
     definitions[`${prefix}comments`] = [['created_by', 'INT NULL'], ['updated_by', 'INT NULL'], ['updated_at', 'DATETIME DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP']];
     definitions[`${prefix}attachments`] = [
         ['comment_id', 'INT NULL'],
@@ -563,7 +610,6 @@ async function createAuditTriggers() {
 async function createReportingObjects() {
     await pool.query(`CREATE OR REPLACE VIEW ${prefix}project_summary AS SELECT p.id project_id,p.description,p.created_by created_by_user_id,p.manager_id manager_user_id,p.created_at assigned_at,p.updated_by updated_by_user_id,p.updated_at,p.start_date,p.end_date due_date,p.started_at,p.completed_at,p.status,COUNT(t.id) total_tasks,SUM(t.status='Completed') completed_tasks FROM ${prefix}projects p LEFT JOIN ${prefix}tasks t ON t.project_id=p.id GROUP BY p.id`);
     await pool.query(`CREATE OR REPLACE VIEW ${prefix}task_details AS SELECT t.id task_id,t.project_id,t.description,t.priority,t.status,t.created_by created_by_user_id,t.assigned_to assigned_to_user_id,t.updated_by updated_by_user_id,t.created_at assigned_at,t.updated_at,t.started_at,t.due_date,t.completed_at,t.estimated_hours FROM ${prefix}tasks t`);
-    await pool.query(`CREATE OR REPLACE VIEW ${prefix}daily_routine_summary AS SELECT r.id routine_id,r.title,r.project_id,r.created_by,r.assigned_to,r.start_date,r.end_date,r.daily_time,r.priority,r.mandatory,r.active,COUNT(l.id) total_generated,SUM(l.status='Completed') total_completed FROM ${prefix}daily_routines r LEFT JOIN ${prefix}daily_routine_logs l ON l.routine_id=r.id GROUP BY r.id`);
     await pool.query(`DROP PROCEDURE IF EXISTS ${prefix}log_audit`);
     await pool.query(`CREATE PROCEDURE ${prefix}log_audit(IN p_user_id INT,IN p_event_type VARCHAR(60),IN p_action VARCHAR(150),IN p_description TEXT) INSERT INTO ${prefix}audit_events(user_id,event_type,action,description) VALUES(p_user_id,p_event_type,p_action,p_description)`);
 }

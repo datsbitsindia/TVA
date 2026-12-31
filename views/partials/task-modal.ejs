@@ -120,11 +120,11 @@
 
                     <label class="full">
                         Project
-                        <select name="project_id" required>
-                            <option value="">Select Project...</option>
-                            <% projects.filter(p => p.name !== 'Self Task').forEach(p => { %>
-                                <option value="<%= p.id %>"><%= p.name %></option>
+                        <select name="project_id">
+                            <% projects.forEach(p => { %>
+                                <option value="<%= p.id %>" <%= p.name === 'Self Task' ? 'selected' : '' %>><%= p.name %></option>
                             <% }) %>
+                            <option value="">Normal Task (No Project)</option>
                         </select>
                     </label>
 
@@ -140,13 +140,14 @@
 
                     <% if ((typeof employees !== 'undefined' && employees.length) || (typeof managers !== 'undefined' && managers.length)) { %>
                     <div class="full tva-field-block">
-                        <span class="tva-field-label">Assignee</span>
+                        <span class="tva-field-label">Assignees / Team Members (Select Multiple)</span>
                         <%- include('member-picker', {
                             pickerId: 'routine-task-picker',
-                            mode: 'single',
+                            mode: 'multi',
                             inputName: 'assigned_to',
+                            chipsContainerId: 'routine-task-assignee-chips',
                             required: true,
-                            placeholder: 'Select Assignee (Name, Designation, Email)...',
+                            placeholder: '+ Select Employee or Manager to add...',
                             includeSelf: true,
                             user: user,
                             deptScope: typeof deptScope !== 'undefined' ? deptScope : null,

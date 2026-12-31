@@ -13,7 +13,6 @@ async function clearAllTasks() {
         await db.prepare('DELETE FROM comments').run();
         await db.prepare('DELETE FROM attachments').run();
         await db.prepare('DELETE FROM tasks').run();
-        await db.prepare('DELETE FROM daily_routine_logs').run();
 
         console.log('✅ All tasks and task-related logs successfully cleared! Projects and users are untouched.');
         process.exit(0);

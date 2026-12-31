@@ -50,7 +50,7 @@
 <% if(success){ %>
     <div class="success-toast">
         <i class="fa-solid fa-circle-check"></i>
-        <span><b>Update successful</b><small><%= success==='closed' ? 'Task has been closed.' : (success==='blocked' ? 'Blocker flagged and Manager has been notified!' : (success==='unblocked' ? 'Blocker resolved! Work can resume.' : (success==='reminder_saved' ? 'Task reminder has been scheduled successfully!' : (success==='reminder_deleted' ? 'Task reminder has been removed.' : (success==='forwarded' ? 'Task has been forwarded successfully!' : (success==='status'?'Task status has been updated.':'Your update has been posted.')))))) %></small></span>
+        <span><b>Update successful</b><small><%= success==='routine_created' ? 'Daily routine task scheduled successfully.' : (success==='routine_paused' ? 'Daily routine has been paused.' : (success==='routine_active' ? 'Daily routine has been resumed.' : (success==='routine_stopped' ? 'Daily routine has been stopped & cancelled.' : (success==='closed' ? 'Task has been closed.' : (success==='blocked' ? 'Blocker flagged and Manager has been notified!' : (success==='unblocked' ? 'Blocker resolved! Work can resume.' : (success==='reminder_saved' ? 'Task reminder has been scheduled successfully!' : (success==='reminder_deleted' ? 'Task reminder has been removed.' : (success==='forwarded' ? 'Task has been forwarded successfully!' : (success==='status'?'Task status has been updated.':'Your update has been posted.')))))))))) %></small></span>
     </div>
     <script>sessionStorage.setItem('tasks_need_refresh', '1');</script>
 <% } %>
@@ -67,6 +67,11 @@
             <span class="project-tag" style="font-size:13px; color:#3b68b7; font-weight:600;"><i class="fa-solid fa-folder-open"></i> <%= task.project_name || 'No project' %></span>
         </div>
         <div class="task-action-row">
+            <% if (task.is_routine) { %>
+                <span class="task-action-pill routine-status-pill status-<%= (routineMeta && routineMeta.status) ? routineMeta.status : 'active' %>">
+                    <i class="fa-solid fa-repeat"></i> Routine · <%= (routineMeta && routineMeta.status === 'stopped') ? 'Stopped' : ((routineMeta && routineMeta.status === 'paused') ? 'Paused' : 'Active') %>
+                </span>
+            <% } %>
             <% if (task.is_forwarded) { %>
                 <span class="task-action-pill forwarded-pill" style="background:#e0f2fe;color:#0369a1;border-color:#bae6fd;">
                     <i class="fa-solid fa-share"></i> Forwarded
@@ -309,6 +314,44 @@
         </div>
     </div>
 
+    <% if (task.is_routine && typeof routineMeta !== 'undefined' && routineMeta) { %>
+        <div class="task-routine-details-card">
+            <div class="task-routine-details-head">
+                <div class="task-routine-details-title">
+                    <i class="fa-solid fa-repeat" style="color:#d97706;"></i>
+                    <b>Daily Routine Schedule Details</b>
+                    <span class="status-chip <%= routineMeta.status === 'active' ? 'in-progress' : (routineMeta.status === 'paused' ? 'pending' : 'closed') %>">
+                        <%= routineMeta.status === 'active' ? 'Active' : (routineMeta.status === 'paused' ? 'Paused' : 'Stopped & Cancelled') %>
+                    </span>
+                    <% if (routineMeta.mandatory) { %>
+                        <span class="status-chip" style="background:#fef3c7;color:#92400e;border:1px solid #fde68a;">Mandatory Daily</span>
+                    <% } %>
+                </div>
+                <% if (routineMeta.canManageRoutine && routineMeta.status !== 'stopped') { %>
+                    <div class="task-routine-details-actions">
+                        <form action="/tasks/<%= task.id %>/routine/toggle" method="post" style="margin:0;">
+                            <button type="submit" class="task-action-pill <%= routineMeta.status === 'paused' ? 'edit-pill' : '' %>" style="<%= routineMeta.status === 'paused' ? '' : 'background:#fef3c7;color:#92400e;border-color:#fde68a;' %>cursor:pointer;">
+                                <i class="fa-solid <%= routineMeta.status === 'paused' ? 'fa-play' : 'fa-pause' %>"></i>
+                                <%= routineMeta.status === 'paused' ? 'Resume Routine' : 'Pause Routine' %>
+                            </button>
+                        </form>
+                        <form action="/tasks/<%= task.id %>/routine/stop" method="post" data-confirm="Stop and cancel this routine permanently? Future scheduled resets will stop, while this task and its complete chat history remain safe." style="margin:0;">
+                            <button type="submit" class="task-action-pill delete-pill" style="cursor:pointer;">
+                                <i class="fa-solid fa-stop"></i> Stop &amp; Cancel Routine
+                            </button>
+                        </form>
+                    </div>
+                <% } %>
+            </div>
+            <div class="task-routine-details-grid">
+                <div><small>Start Date</small><b><%= routineMeta.startDateLabel %></b></div>
+                <div><small>End Date</small><b><%= routineMeta.endDateLabel %> (<%= routineMeta.totalDays %> days)</b></div>
+                <div><small>Daily Assignment Time</small><b><i class="fa-regular fa-clock"></i> <%= routineMeta.dailyTimeLabel %> IST</b></div>
+                <div><small>Current Cycle Date</small><b><%= routineMeta.activeDateLabel %></b></div>
+            </div>
+        </div>
+    <% } %>
+
     <% if (typeof taskAssignees !== 'undefined' && taskAssignees.length > 0) { %>
         <div class="task-team-assignees-box" style="margin-top:14px; padding:12px 14px; background:#f8fafc; border-radius:12px; border:1px solid #e2e8f0;">
             <div class="task-team-assignees-header">
@@ -445,8 +488,16 @@
             return 'fa-solid fa-file-lines';
         };
     %>
+    <%
+        const timelineItems = (typeof chatTimeline !== 'undefined' && Array.isArray(chatTimeline)) ? chatTimeline : comments;
+    %>
     <div class="chat-messages-container" id="chat-messages-box">
-        <% comments.forEach(c => { %>
+        <% timelineItems.forEach(c => { %>
+            <% if (c.isSystemEvent) { %>
+                <div class="chat-routine-event tone-<%= c.eventTone || 'system' %>">
+                    <span><%- renderFormattedMessage(c.message) %></span>
+                </div>
+            <% } else { %>
             <div class="chat-bubble <%= c.user_id === user.id ? 'outgoing' : 'incoming' %>" data-comment-id="<%= c.id %>">
                 <% if(c.user_id !== user.id){ %>
                     <span class="sender-name"><%= c.name %></span>
@@ -497,8 +548,9 @@
                     <% } %>
                 </div>
             </div>
+            <% } %>
         <% }) %>
-        <% if(!comments.length){ %>
+        <% if(!timelineItems.length){ %>
             <p class="empty-chat">No updates posted yet. Be the first to post an update!</p>
         <% } %>
     </div>
@@ -629,12 +681,25 @@
                         <% }) %>
                     </select>
                 </label>
-                <label>Estimated Hours (Max 999)
-                    <input type="number" name="estimated_hours" min="0" max="999" step="0.01" inputmode="decimal" data-max-hours="999" placeholder="0.00" value="<%= Number(task.estimated_hours || 0).toFixed(2) %>">
+                <label>Estimated Hours (<%= task.is_routine ? 'Daily, Max 24' : 'Max 999' %>)
+                    <input type="number" name="estimated_hours" min="0" max="<%= task.is_routine ? 24 : 999 %>" step="0.01" inputmode="decimal" data-max-hours="<%= task.is_routine ? 24 : 999 %>" placeholder="0.00" value="<%= Number(task.estimated_hours || 0).toFixed(2) %>">
                 </label>
-                <label>Due Date
-                    <input type="date" name="due_date" value="<%= task.due_date?new Date(task.due_date).toISOString().split('T')[0]:'' %>" required>
-                </label>
+                <% if (task.is_routine && typeof routineMeta !== 'undefined' && routineMeta) { %>
+                    <label>Routine Start Date
+                        <input type="date" name="routine_start_date" value="<%= routineMeta.startDate || '' %>" required>
+                    </label>
+                    <label>Routine End Date
+                        <input type="date" name="routine_end_date" value="<%= routineMeta.endDate || '' %>" required>
+                    </label>
+                    <label>Daily Assignment Time
+                        <input type="time" name="routine_daily_time" value="<%= routineMeta.dailyTimeInput || '09:00' %>" required>
+                    </label>
+                    <input type="hidden" name="due_date" value="<%= task.due_date ? new Date(task.due_date).toISOString().split('T')[0] : '' %>">
+                <% } else { %>
+                    <label>Due Date
+                        <input type="date" name="due_date" value="<%= task.due_date?new Date(task.due_date).toISOString().split('T')[0]:'' %>" required>
+                    </label>
+                <% } %>
                 <div class="full actions">
                     <button type="button" class="btn" data-close>Cancel</button>
                     <button class="btn primary">Save Changes</button>

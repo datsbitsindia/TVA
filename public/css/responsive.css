@@ -1427,7 +1427,6 @@ html.dark-theme .login-card .alert.error {
     .tc-desk-title:hover {
         color: #2563eb !important;
     }
-    .tc-desk-title-row .routine-badge,
     .tc-desk-title-row .status-chip,
     .tc-desk-title-row .self-task,
     .tc-desk-title-row .forwarded,
@@ -1893,11 +1892,6 @@ html.dark-theme .status-chip.overdue {
     background: rgba(239, 68, 68, 0.18) !important;
     color: #f87171 !important;
     border: 1px solid rgba(239, 68, 68, 0.3) !important;
-}
-html.dark-theme .routine-badge {
-    background: rgba(245, 158, 11, 0.15) !important;
-    color: #fbbf24 !important;
-    border: 1px solid rgba(245, 158, 11, 0.25) !important;
 }
 html.dark-theme .status-chip.self-task {
     background: rgba(99, 102, 241, 0.15) !important;

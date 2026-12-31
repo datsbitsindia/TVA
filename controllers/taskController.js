@@ -71,7 +71,7 @@ const baseQuery = `
             (SELECT name FROM statuses WHERE id = t.status LIMIT 1),
             CAST(t.status AS CHAR) COLLATE utf8mb4_unicode_ci, '' COLLATE utf8mb4_unicode_ci
         ) NOT IN ('Completed' COLLATE utf8mb4_unicode_ci,'Cancelled' COLLATE utf8mb4_unicode_ci) THEN 1 ELSE 0 END AS is_due_soon_24h,
-        CASE WHEN t.due_date<CURDATE() AND COALESCE(
+        CASE WHEN t.due_date<CURDATE() AND (COALESCE(t.is_routine, 0) = 0 OR COALESCE(t.routine_status, '') <> 'active') AND COALESCE(
             (SELECT name FROM statuses WHERE id = ta_sub.status_id LIMIT 1),
             (SELECT name FROM statuses WHERE id = ta_sub.status LIMIT 1),
             (SELECT name FROM statuses WHERE id = t.status_id LIMIT 1),
@@ -155,11 +155,12 @@ const getTasksWithPaginationAndCounts = async (req) => {
             COUNT(DISTINCT CASE WHEN LOWER(${taskStatusSql}) IN ('completed', '2') THEN t.id END) AS completed,
             COUNT(DISTINCT CASE WHEN LOWER(${taskStatusSql}) IN ('pending', 'planned', '0', '4') THEN t.id END) AS pending,
             COUNT(DISTINCT CASE WHEN LOWER(${taskStatusSql}) IN ('in progress', '1') THEN t.id END) AS progress,
-            COUNT(DISTINCT CASE WHEN t.due_date < CURDATE() AND LOWER(${taskStatusSql}) NOT IN ('completed', 'cancelled', '2', '3') THEN t.id END) AS overdueCount,
+            COUNT(DISTINCT CASE WHEN t.due_date < CURDATE() AND (COALESCE(t.is_routine, 0) = 0 OR COALESCE(t.routine_status, '') <> 'active') AND LOWER(${taskStatusSql}) NOT IN ('completed', 'cancelled', '2', '3') THEN t.id END) AS overdueCount,
             COUNT(DISTINCT CASE WHEN t.is_blocked = 1 AND LOWER(${taskStatusSql}) NOT IN ('completed', 'cancelled', '2', '3') THEN t.id END) AS blockedCount
         FROM tasks t
         LEFT JOIN task_assignees ta_sub ON ta_sub.task_id = t.id AND ta_sub.user_id = ?
         WHERE ${baseFilter}
+          AND NOT (t.is_routine = 1 AND t.routine_status = 'active' AND t.routine_active_date IS NULL)
     `;
     const kpiRow = (await db.prepare(kpiCountSql).get(u.id, ...baseParams)) || {};
     const kpiCounts = {
@@ -187,6 +188,9 @@ const getTasksWithPaginationAndCounts = async (req) => {
 
     // Filter by KPI status (default to 'pending' if not specified)
     const statusVal = req.query.status !== undefined ? req.query.status.trim().toLowerCase() : 'pending';
+    if (tab !== 'assigned-by-me' || statusVal !== 'all') {
+        filters.push("NOT (t.is_routine = 1 AND t.routine_status = 'active' AND t.routine_active_date IS NULL)");
+    }
     if (statusVal) {
         if (statusVal === 'pending') {
             filters.push(`LOWER(${taskStatusSql}) IN ('pending', 'planned', '0', '4')`);
@@ -195,7 +199,7 @@ const getTasksWithPaginationAndCounts = async (req) => {
         } else if (statusVal === 'completed') {
             filters.push(`LOWER(${taskStatusSql}) IN ('completed', '2')`);
         } else if (statusVal === 'overdue') {
-            filters.push(`(t.due_date < CURDATE() AND LOWER(${taskStatusSql}) NOT IN ('completed', 'cancelled', '2', '3'))`);
+            filters.push(`(t.due_date < CURDATE() AND (COALESCE(t.is_routine, 0) = 0 OR COALESCE(t.routine_status, '') <> 'active') AND LOWER(${taskStatusSql}) NOT IN ('completed', 'cancelled', '2', '3'))`);
         } else if (statusVal === 'closed' || statusVal === 'cancelled') {
             filters.push(`LOWER(${taskStatusSql}) IN ('cancelled', 'closed', '3')`);
         } else if (statusVal !== 'all' && statusVal !== '') {
@@ -328,9 +332,8 @@ exports.list = async (req, res, next) => {
     try {
         const u = req.session.user;
         const orgId = u.organization_id || 1;
-        
-        // Auto sync daily routine tasks for today
-        routineService.syncDailyRoutines().catch(e => console.error('syncDailyRoutines bg error:', e));
+
+        try { await routineService.syncDailyRoutines(); } catch (syncErr) { console.error('syncDailyRoutines error:', syncErr.message); }
 
         const { tasks, kpiCounts, pagination } = await getTasksWithPaginationAndCounts(req);
 
@@ -343,27 +346,6 @@ exports.list = async (req, res, next) => {
 
         const reportingUsers = await db.prepare("SELECT id,name,role,designation FROM users WHERE role IN ('manager','admin') AND active=1 AND (organization_id=? OR id IN (SELECT user_id FROM user_organizations WHERE organization_id=?)) ORDER BY role, name").all(orgId, orgId);
         const projects = await fetchOrgSelectableProjects(orgId);
-        
-        let dailyRoutines = [];
-        if (u.role === 'admin') {
-            dailyRoutines = await db.prepare(`
-                SELECT r.*, COALESCE(p.name, 'No project') project_name, u.name assigned_name 
-                FROM daily_routines r 
-                LEFT JOIN projects p ON p.id=r.project_id 
-                JOIN users u ON u.id=r.assigned_to 
-                WHERE r.organization_id=?
-                ORDER BY r.created_at DESC
-            `).all(orgId);
-        } else if (u.role === 'manager' || u.role === 'employee') {
-            dailyRoutines = await db.prepare(`
-                SELECT r.*, COALESCE(p.name, 'No project') project_name, u.name assigned_name 
-                FROM daily_routines r 
-                LEFT JOIN projects p ON p.id=r.project_id 
-                JOIN users u ON u.id=r.assigned_to 
-                WHERE r.created_by=? AND r.organization_id=?
-                ORDER BY r.created_at DESC
-            `).all(u.id, orgId);
-        }
 
         res.render('tasks', {
             tasks,
@@ -374,7 +356,6 @@ exports.list = async (req, res, next) => {
             deptScope,
             reportingUsers,
             projects,
-            dailyRoutines,
             filters: req.query
         });
     } catch (err) {
@@ -459,9 +440,40 @@ exports.detail = async (req, res) => {
         ).run(req.session.user.id, `/tasks/${req.params.id}`, `/tasks/${req.params.id}%`);
     } catch(e) {}
 
+    const chatTimeline = await routineService.buildRoutineChatTimeline({ task, comments });
+    let routineMeta = null;
+    if (task.is_routine) {
+        const startYMD = routineService.toYMD(task.routine_start_date);
+        const endYMD = routineService.toYMD(task.routine_end_date);
+        const activeYMD = routineService.toYMD(task.routine_active_date);
+        let totalDays = 0;
+        if (startYMD && endYMD && endYMD >= startYMD) {
+            totalDays = Math.round((new Date(`${endYMD}T00:00:00Z`) - new Date(`${startYMD}T00:00:00Z`)) / 86400000) + 1;
+        }
+        const managerIds = String(task.manager_id || '').split(',').map(x => Number(x.trim()));
+        const isCreatorUser = Number(task.created_by) === Number(req.session.user.id);
+        const isProjMgrUser = managerIds.includes(Number(req.session.user.id));
+        const canManageRoutine = isCreatorUser || (req.session.user.role !== 'admin' && isProjMgrUser);
+        routineMeta = {
+            startDate: startYMD,
+            endDate: endYMD,
+            startDateLabel: routineService.formatShortDate(startYMD),
+            endDateLabel: routineService.formatShortDate(endYMD),
+            dailyTimeInput: routineService.normalizeTimeToHMS(task.routine_daily_time).slice(0, 5),
+            dailyTimeLabel: routineService.formatDisplayTime(task.routine_daily_time),
+            activeDateLabel: activeYMD ? routineService.formatShortDate(activeYMD) : 'Waiting for schedule time',
+            status: task.routine_status || 'active',
+            mandatory: Boolean(task.routine_mandatory),
+            totalDays,
+            canManageRoutine
+        };
+    }
+
     res.render('task-detail', {
         task,
         comments,
+        chatTimeline,
+        routineMeta,
         attachments,
         cloudinaryConfigured: cloudinaryService.isConfigured(),
         employees,
@@ -571,6 +583,13 @@ exports.forward = async (req, res) => {
             WHERE id=?
         `).run(updatedAssignedToStr, Number(user.id), taskId);
 
+        await routineService.syncAssigneesOnForward({
+            task,
+            fromUserId: Number(user.id),
+            toUserId: Number(targetUser.id),
+            markSenderCompleted: (!isCreatorForwarding || isSenderAlreadyAssignee)
+        });
+
         await activity.log(user.id, 'Task Forwarded', `${fromUser?.name || 'User'} -> ${targetUser.name}: ${task.title}`);
 
         await notifications.notify(
@@ -669,18 +688,29 @@ exports.save = async (req, res) => {
         } catch(e) { updPriorityName = priority; }
 
         const existingDueStr = existingTask.due_date ? new Date(existingTask.due_date).toISOString().slice(0, 10) : '';
-        const newDueStr = due_date ? String(due_date).slice(0, 10) : '';
+        const effectiveDueDate = due_date || (existingTask.is_routine ? routineService.toYMD(existingTask.due_date) : null);
+        const newDueStr = effectiveDueDate ? String(effectiveDueDate).slice(0, 10) : '';
         const dueChanged = existingDueStr !== newDueStr;
 
-        const cleanEstHours = sanitizeEstimatedHours(estimated_hours, 999);
+        const cleanEstHours = sanitizeEstimatedHours(estimated_hours, existingTask.is_routine ? 24 : 999);
         await db.prepare('UPDATE tasks SET project_id=?,title=?,description=?,priority=?,priority_id=?,due_date=?,assigned_to=?,estimated_hours=?,is_self_task=?,nudge_24h_sent=CASE WHEN ?=1 THEN 0 ELSE nudge_24h_sent END,escalation_4h_sent=CASE WHEN ?=1 THEN 0 ELSE escalation_4h_sent END,updated_by=? WHERE id=?').run(
-            pid, title, description, updPriorityName, updPriorityId, due_date || null, assignedToStr, cleanEstHours, isSelfTask, dueChanged ? 1 : 0, dueChanged ? 1 : 0, Number(req.session.user.id), id
+            pid, title, description, updPriorityName, updPriorityId, effectiveDueDate || null, assignedToStr, cleanEstHours, isSelfTask, dueChanged ? 1 : 0, dueChanged ? 1 : 0, Number(req.session.user.id), id
         );
 
         for (const targetAssignee of assignees) {
             await db.prepare('INSERT IGNORE INTO task_assignees(task_id, user_id) VALUES(?,?)').run(id, targetAssignee);
             await activity.log(req.session.user.id, 'Task Updated', title);
             await notifications.notify(targetAssignee, `Task Updated: ${req.session.user.name} updated task details for '${title}'`, `/tasks/${id}`);
+        }
+        if (existingTask.is_routine) {
+            await routineService.syncAssigneesOnEdit({
+                task: existingTask,
+                assignees,
+                startDate: req.body.routine_start_date,
+                endDate: req.body.routine_end_date,
+                dailyTime: req.body.routine_daily_time,
+                mandatory: req.body.routine_mandatory !== undefined ? req.body.routine_mandatory : existingTask.routine_mandatory
+            });
         }
         res.redirect(`/tasks/${id}`);
     } else {
@@ -782,88 +812,113 @@ exports.save = async (req, res) => {
 
 
 exports.saveRoutine = async (req, res) => {
-    const {
-        project_id,
-        title,
-        description = '',
-        priority = 'High',
-        assigned_to,
-        estimated_hours = 0,
-        start_date,
-        end_date,
-        daily_time = '09:00 AM',
-        mandatory = 1
-    } = req.body;
-
-    const pid = project_id ? Number(project_id) : null;
-    let rawAssignees = [];
-    if (Array.isArray(assigned_to)) {
-        rawAssignees = assigned_to;
-    } else if (assigned_to) {
-        rawAssignees = [assigned_to];
-    }
-    const assignees = [...new Set(rawAssignees.map(x => Number(x)).filter(Boolean))];
-
-    if (!title || !assignees.length || !start_date || !end_date) {
-        return res.status(400).render('error', {
-            message: 'At least one assignee, title, start date and end date are required for daily routine task.'
-        });
-    }
-
-    const priorityMap = { 'Low': 0, 'Medium': 1, 'High': 2, 'Critical': 3 };
-    const priorityInt = priorityMap[priority] ?? 2; // Default to 2 (High)
-
-    const orgId = req.session.user.organization_id || 1;
-    for (const assigneeId of assignees) {
-        await db.prepare(`
-            INSERT INTO daily_routines
-            (project_id, created_by, assigned_to, title, description, priority, priority_id, estimated_hours, start_date, end_date, daily_time, mandatory, active, organization_id)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?)
-        `).run(
-            pid,
-            req.session.user.id,
-            assigneeId,
+    try {
+        const u = req.session.user;
+        const orgId = u.organization_id || 1;
+        const {
+            project_id,
             title,
-            description,
-            priorityInt,
-            priorityInt,
-            sanitizeEstimatedHours(estimated_hours, 24),
+            description = '',
+            priority = 'High',
+            assigned_to,
+            estimated_hours = 0,
             start_date,
             end_date,
-            daily_time,
-            mandatory ? 1 : 0,
-            orgId
-        );
+            daily_time = '09:00',
+            mandatory
+        } = req.body;
 
-        await activity.log(req.session.user.id, 'Daily Routine Created', title);
-        await notifications.notify(assigneeId, `New Daily Routine assigned: ${title} (${start_date} to ${end_date})`, '/tasks');
+        let pid = project_id ? Number(project_id) : null;
+        if (!pid) {
+            const selfTaskProj = await db.prepare("SELECT id FROM projects WHERE name='Self Task' AND organization_id=? LIMIT 1").get(orgId);
+            if (selfTaskProj) pid = selfTaskProj.id;
+        }
+
+        let rawAssignees = [];
+        if (Array.isArray(assigned_to)) rawAssignees = assigned_to;
+        else if (assigned_to) rawAssignees = String(assigned_to).split(',');
+        else if (u.role === 'employee') rawAssignees = [u.id];
+        const assignees = [...new Set(rawAssignees.map(x => Number(x)).filter(Boolean))];
+        if (!assignees.length) assignees.push(u.id);
+
+        if (!title || !start_date || !end_date) {
+            return res.status(400).render('error', { message: 'Title, start date, and end date are required for a daily routine task.' });
+        }
+        if (String(end_date).slice(0, 10) < String(start_date).slice(0, 10)) {
+            return res.status(400).render('error', { message: 'Timeline End Date must be on or after Start Date.' });
+        }
+
+        let priorityId = 2;
+        let priorityName = 'High';
+        try {
+            const pVal = String(priority || 'High').toLowerCase().trim();
+            const pRow = await db.prepare('SELECT id, name FROM priorities WHERE normalized_name=? OR id=?').get(pVal, Number(pVal) || -1);
+            if (pRow && pRow.id !== undefined) {
+                priorityId = Number(pRow.id);
+                priorityName = pRow.name || priority;
+            } else {
+                priorityName = priority;
+            }
+        } catch (e) { priorityName = priority; }
+
+        const created = await routineService.createRoutineTask({
+            body: { title, description, start_date, end_date, daily_time, mandatory: Boolean(mandatory) },
+            user: u,
+            orgId,
+            projectId: pid,
+            assignees,
+            priorityName,
+            priorityId,
+            estimatedHours: sanitizeEstimatedHours(estimated_hours, 24)
+        });
+
+        return res.redirect(`/tasks/${created.taskId}?success=routine_created`);
+    } catch (err) {
+        console.error('saveRoutine error:', err);
+        return res.status(500).render('error', { message: 'Failed to create daily routine task: ' + err.message });
     }
-
-    await routineService.syncDailyRoutines();
-    res.redirect('/tasks');
 };
 
 exports.toggleRoutine = async (req, res) => {
-    const u = req.session.user;
-    const routine = u.role === 'admin'
-        ? await db.prepare('SELECT * FROM daily_routines WHERE id=? AND organization_id=?').get(req.params.id, u.organization_id || 1)
-        : await db.prepare('SELECT * FROM daily_routines WHERE id=? AND created_by=?').get(req.params.id, u.id);
-    if (!routine) return res.status(404).render('error', { message: 'Daily Routine not found' });
-    await db.prepare('UPDATE daily_routines SET active=? WHERE id=?').run(routine.active ? 0 : 1, routine.id);
-    res.redirect('/tasks');
+    try {
+        const u = req.session.user;
+        const orgId = u.organization_id || 1;
+        const task = await db.prepare(
+            'SELECT t.*, p.manager_id FROM tasks t LEFT JOIN projects p ON p.id=t.project_id WHERE t.id=? AND t.organization_id=? AND t.is_routine=1'
+        ).get(req.params.id, orgId);
+        if (!task) return res.status(404).render('error', { message: 'Routine task not found' });
+
+        const managerIds = String(task.manager_id || '').split(',').map(x => Number(x.trim()));
+        const canManage = Number(task.created_by) === Number(u.id) || (u.role !== 'admin' && managerIds.includes(Number(u.id)));
+        if (!canManage) return res.status(403).render('error', { message: 'Only the task assigner or project manager can pause/resume this routine.' });
+
+        const nextStatus = await routineService.togglePauseRoutine(task, u);
+        return res.redirect(`/tasks/${task.id}?success=routine_${nextStatus}`);
+    } catch (err) {
+        console.error('toggleRoutine error:', err);
+        return res.status(400).render('error', { message: err.message });
+    }
 };
 
-exports.deleteRoutine = async (req, res) => {
-    const u = req.session.user;
-    const routine = u.role === 'admin'
-        ? await db.prepare('SELECT * FROM daily_routines WHERE id=? AND organization_id=?').get(req.params.id, u.organization_id || 1)
-        : await db.prepare('SELECT * FROM daily_routines WHERE id=? AND created_by=?').get(req.params.id, u.id);
-    if (!routine) return res.status(404).render('error', { message: 'Daily Routine not found' });
-    // Detach existing tasks before deleting routine so ON DELETE CASCADE preserves completed/past task history
-    await db.prepare('UPDATE tasks SET routine_id=NULL WHERE routine_id=?').run(routine.id);
-    await db.prepare('DELETE FROM daily_routine_logs WHERE routine_id=?').run(routine.id);
-    await db.prepare('DELETE FROM daily_routines WHERE id=?').run(routine.id);
-    res.redirect('/tasks');
+exports.stopRoutine = async (req, res) => {
+    try {
+        const u = req.session.user;
+        const orgId = u.organization_id || 1;
+        const task = await db.prepare(
+            'SELECT t.*, p.manager_id FROM tasks t LEFT JOIN projects p ON p.id=t.project_id WHERE t.id=? AND t.organization_id=? AND t.is_routine=1'
+        ).get(req.params.id, orgId);
+        if (!task) return res.status(404).render('error', { message: 'Routine task not found' });
+
+        const managerIds = String(task.manager_id || '').split(',').map(x => Number(x.trim()));
+        const canManage = Number(task.created_by) === Number(u.id) || (u.role !== 'admin' && managerIds.includes(Number(u.id)));
+        if (!canManage) return res.status(403).render('error', { message: 'Only the task assigner or project manager can stop this routine.' });
+
+        await routineService.stopCancelRoutine(task, u);
+        return res.redirect(`/tasks/${task.id}?success=routine_stopped`);
+    } catch (err) {
+        console.error('stopRoutine error:', err);
+        return res.status(500).render('error', { message: 'Failed to stop routine: ' + err.message });
+    }
 };
 
 exports.status = async (req, res) => {
@@ -910,12 +965,18 @@ exports.status = async (req, res) => {
         await db.prepare("UPDATE tasks SET status=?, status_id=?, completed_at=CASE WHEN ?=2 THEN NOW() ELSE NULL END, is_verified=CASE WHEN ?=2 THEN is_verified ELSE 0 END, verified_by=CASE WHEN ?=2 THEN verified_by ELSE NULL END, verified_at=CASE WHEN ?=2 THEN verified_at ELSE NULL END, is_blocked=CASE WHEN ? IN (2,3) THEN 0 ELSE is_blocked END, blocker_reason=CASE WHEN ? IN (2,3) THEN NULL ELSE blocker_reason END, blocked_by=CASE WHEN ? IN (2,3) THEN NULL ELSE blocked_by END, blocked_at=CASE WHEN ? IN (2,3) THEN NULL ELSE blocked_at END, rejection_count=COALESCE(rejection_count,0)+?, updated_by=? WHERE id=?")
             .run(overallStatusName, overallStatusId, overallStatusId, overallStatusId, overallStatusId, overallStatusId, overallStatusId, overallStatusId, overallStatusId, overallStatusId, isReviewerReopening ? 1 : 0, req.session.user.id, task.id);
 
-        if (task.is_routine) {
-            try { await routineService.updateRoutineLogStatus(task.id, overallStatusName); } catch(e) {}
-        }
-
         if (overallStatusId === 2 || overallStatusId === 3) {
             try { await db.prepare('UPDATE task_reminders SET is_active=0 WHERE task_id=?').run(task.id); } catch(e) {}
+        }
+
+        if (task.is_routine) {
+            try {
+                await routineService.syncAssigneeStatusChange({
+                    task,
+                    userId: req.session.user.id,
+                    newStatusName: myStatusName
+                });
+            } catch (syncErr) { console.error('Routine status sync error:', syncErr.message); }
         }
 
         try { await activity.log(req.session.user.id, myStatusName === 'Completed' ? 'Task Completed' : 'Task Updated', task.title); } catch(e) {}
@@ -1331,6 +1392,9 @@ exports.timerAction = async (req, res) => {
                 await db.prepare("INSERT INTO task_assignees(task_id, user_id, status, status_id) VALUES(?,?,1,1) ON DUPLICATE KEY UPDATE status=1, status_id=1")
                     .run(taskId, userId);
             }
+            if (task.is_routine) {
+                try { await routineService.syncAssigneeStatusChange({ task, userId, newStatusName: 'In Progress' }); } catch (e) {}
+            }
         }
         // pause and stop do NOT change task status — user controls that manually
 
@@ -1355,10 +1419,32 @@ exports.timerSummary = async (req, res) => {
             return res.status(403).json({ success: false, error: 'Access denied or task not found.' });
         }
 
-        // Fetch logs with UNIX_TIMESTAMP to eliminate timezone drift
-        const logs = await db.prepare(
-            'SELECT action, UNIX_TIMESTAMP(logged_at) AS logged_ts, logged_at FROM task_time_logs WHERE task_id=? AND user_id=? ORDER BY id ASC'
-        ).all(taskId, userId);
+        if (task.is_routine && task.routine_status === 'active' && !task.routine_active_date) {
+            return res.json({
+                success: true,
+                myNetSeconds: 0,
+                isRunning: false,
+                totalNetSeconds: 0,
+                perUserTimes: {},
+                perUserRunning: {},
+                anyRunning: false,
+                lastLog: null,
+                logs: []
+            });
+        }
+
+        const routineResetBoundary = task.is_routine
+            ? (task.routine_last_reset_at || (task.routine_active_date ? `${routineService.toYMD(task.routine_active_date)} 00:00:00` : null))
+            : null;
+
+        // Fetch logs with UNIX_TIMESTAMP to eliminate timezone drift (scoped to current cycle for routine tasks)
+        const logs = routineResetBoundary
+            ? await db.prepare(
+                'SELECT action, UNIX_TIMESTAMP(logged_at) AS logged_ts, logged_at FROM task_time_logs WHERE task_id=? AND user_id=? AND logged_at >= ? ORDER BY id ASC'
+            ).all(taskId, userId, routineResetBoundary)
+            : await db.prepare(
+                'SELECT action, UNIX_TIMESTAMP(logged_at) AS logged_ts, logged_at FROM task_time_logs WHERE task_id=? AND user_id=? ORDER BY id ASC'
+            ).all(taskId, userId);
 
         let netSeconds = 0;
         let lastStartAt = null;
@@ -1379,9 +1465,13 @@ exports.timerSummary = async (req, res) => {
         }
 
         // Fetch all-user logs with UNIX_TIMESTAMP
-        const allLogs = await db.prepare(
-            'SELECT user_id, action, UNIX_TIMESTAMP(logged_at) AS logged_ts, logged_at FROM task_time_logs WHERE task_id=? ORDER BY user_id ASC, id ASC'
-        ).all(taskId);
+        const allLogs = routineResetBoundary
+            ? await db.prepare(
+                'SELECT user_id, action, UNIX_TIMESTAMP(logged_at) AS logged_ts, logged_at FROM task_time_logs WHERE task_id=? AND logged_at >= ? ORDER BY user_id ASC, id ASC'
+            ).all(taskId, routineResetBoundary)
+            : await db.prepare(
+                'SELECT user_id, action, UNIX_TIMESTAMP(logged_at) AS logged_ts, logged_at FROM task_time_logs WHERE task_id=? ORDER BY user_id ASC, id ASC'
+            ).all(taskId);
 
         const userMap = {};
         for (const log of allLogs) {
@@ -1626,6 +1716,12 @@ exports.closeTask = async (req, res) => {
         }
 
         try { await db.prepare('UPDATE task_reminders SET is_active=0 WHERE task_id=?').run(task.id); } catch (e) {}
+        if (task.is_routine) {
+            try {
+                await db.prepare("UPDATE task_routine_details SET status='Cancelled', completed_at=NULL WHERE task_id=? AND status IN ('Pending','In Progress')").run(task.id);
+                await routineService.stopCancelRoutine(task, u);
+            } catch (e) {}
+        }
 
         const commentText = reason
             ? `🔒 **Task Closed** by ${u.name}: ${reason}`

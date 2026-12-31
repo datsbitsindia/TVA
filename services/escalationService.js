@@ -63,6 +63,7 @@ async function checkSmartEscalations(options = {}) {
         const whereClauses = [
             "t.due_date IS NOT NULL",
             "t.is_blocked = 0",
+            "NOT (t.is_routine = 1 AND t.routine_status = 'active' AND t.routine_active_date IS NULL)",
             "LOWER(COALESCE((SELECT name FROM statuses WHERE id=t.status_id LIMIT 1), t.status, 'Pending')) NOT IN ('completed', 'cancelled', '2', '3')"
         ];
         const params = [];

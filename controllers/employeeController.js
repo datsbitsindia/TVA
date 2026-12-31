@@ -217,11 +217,9 @@ exports.remove = async (req, res) => {
             );
         }
 
-        // 3. Clean up tasks, task_assignees, task_forward_logs, daily_routines, daily_routine_logs
+        // 3. Clean up tasks, task_assignees, task_forward_logs
         try { await db.prepare('DELETE FROM task_assignees WHERE user_id=?').run(user.id); } catch(e){}
         try { await db.prepare('DELETE FROM task_forward_logs WHERE from_user_id=? OR to_user_id=?').run(user.id, user.id); } catch(e){}
-        try { await db.prepare('DELETE FROM daily_routine_logs WHERE assigned_to=?').run(user.id); } catch(e){}
-        try { await db.prepare('DELETE FROM daily_routines WHERE assigned_to=? OR created_by=?').run(user.id, user.id); } catch(e){}
         
         // Update tasks created by this user or assigned to this user
         try { await db.prepare('UPDATE tasks SET created_by=? WHERE created_by=?').run(fallbackAdminId, user.id); } catch(e){}
