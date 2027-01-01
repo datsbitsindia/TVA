@@ -21,6 +21,7 @@ const orgController=require('../controllers/organizationController');
 const fcmService=require('../services/fcmService');
 router.get('/api/live-check',requireAuth,liveSync.checkUpdates);
 router.post('/api/fcm/register',requireAuth,async(req,res)=>{try{const token=req.body&&req.body.token;const platform=(req.body&&req.body.platform)||'android';if(!token){return res.status(400).json({success:false,error:'Missing token'});}await fcmService.registerToken(req.session.user.id,token,platform);res.json({success:true});}catch(err){res.status(500).json({success:false,error:err.message});}});
+router.get('/api/fcm/status',requireAuth,async(req,res)=>{try{const ready=!!fcmService.initFirebase();const row=await db.prepare('SELECT COUNT(*) AS count FROM fcm_tokens WHERE user_id=?').get(req.session.user.id);res.json({success:true,firebaseInitialized:ready,tokenCountForUser:Number(row?.count||0)});}catch(err){res.status(500).json({success:false,error:err.message});}});
 router.post('/api/fcm/unregister',async(req,res)=>{try{const token=req.body&&req.body.token;const uid=req.session&&req.session.user?req.session.user.id:0;if(token){await fcmService.unregisterToken(uid,token);}res.json({success:true});}catch(err){res.status(500).json({success:false,error:err.message});}});
 router.post('/api/organization/switch',requireAuth,orgController.switchOrganization);
 router.post('/api/account/add', auth.addAccount);

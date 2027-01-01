@@ -1229,6 +1229,23 @@ document.addEventListener('submit', async function(e) {
     let lastCommentId = 0;
     let isInitialSync = true;
 
+    // Register Android FCM token cleanly from authenticated WebView session
+    (function syncAndroidFcmToken(attempt) {
+        if (!window.currentUserId || !window.AndroidNotifier || typeof window.AndroidNotifier.getFcmToken !== 'function') return;
+        try {
+            const token = window.AndroidNotifier.getFcmToken();
+            if (token && token.trim()) {
+                fetch('/api/fcm/register', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json', 'X-Requested-With': 'XMLHttpRequest' },
+                    body: JSON.stringify({ token: token.trim(), platform: 'android' })
+                }).catch(() => {});
+            } else if (attempt < 3) {
+                setTimeout(() => syncAndroidFcmToken(attempt + 1), 2500);
+            }
+        } catch (e) {}
+    })(0);
+
     // Request browser notification permission politely on first click when outside TVA Desktop WebView2
     if (!window.chrome || !window.chrome.webview) {
         if ('Notification' in window && Notification.permission === 'default') {
